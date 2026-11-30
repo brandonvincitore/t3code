@@ -1659,7 +1659,15 @@ export const make = Effect.gen(function* () {
     return current.value;
   });
 
+  const mcpPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "t3McpServer");
+  const mcpPolicyDenial =
+    mcpPolicyOrganization === undefined
+      ? undefined
+      : new ServerAuthInvalidCredentialError({
+          diagnostic: `The T3 Code MCP server is disabled by ${mcpPolicyOrganization}.`,
+        });
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
+    if (mcpPolicyDenial !== undefined) return Effect.fail(mcpPolicyDenial);
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
@@ -1709,6 +1717,7 @@ export const make = Effect.gen(function* () {
   });
 
   const issueMcpClientSession: EnvironmentAuth["Service"]["issueMcpClientSession"] = (input) => {
+    if (mcpPolicyDenial !== undefined) return Effect.fail(mcpPolicyDenial);
     const issue = sessions
       .issue({
         subject: MCP_CLIENT_SUBJECT,

@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 
-import type { McpProviderSessionConfig } from "./mcpSession.ts";
+import type { McpProviderSessionConfig, McpProviderSessionTools } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
 
 // Other providers may never consume these references.
@@ -72,6 +73,12 @@ export const hashToolInput = (input: unknown): string => {
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
+    readonly builtInEnabled: boolean;
+    readonly setTools: (
+      threadId: ThreadId,
+      tools: McpProviderSessionTools,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly readTools: (threadId: ThreadId) => Effect.Effect<McpProviderSessionTools | undefined>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -256,8 +263,10 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
   return { entries, epochs };
 };
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("McpProviderSessions.make")(function* (builtInEnabled: boolean) {
   const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
+  // Replacing a live session can overlap its teardown. Each scope keeps its tools until it closes.
+  const userTools = new Map<ThreadId, Map<Scope.Scope, McpProviderSessionTools>>();
   const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
   const toolResultState = yield* Ref.make<ToolResultState>({
     entries: new Map(),
@@ -283,6 +292,27 @@ const make = Effect.gen(function* () {
       ];
     });
   return McpProviderSessions.of({
+    builtInEnabled,
+    setTools: Effect.fn("McpProviderSessions.setTools")(function* (threadId, tools) {
+      const scope = yield* Effect.scope;
+      const owners = userTools.get(threadId) ?? new Map<Scope.Scope, McpProviderSessionTools>();
+      const held = owners.has(scope);
+      owners.delete(scope);
+      owners.set(scope, tools);
+      userTools.set(threadId, owners);
+      if (!held)
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            owners.delete(scope);
+            if (owners.size === 0 && userTools.get(threadId) === owners) userTools.delete(threadId);
+          }),
+        );
+    }, Effect.uninterruptible),
+    readTools: Effect.fn("McpProviderSessions.readTools")(function* (threadId) {
+      if (builtInEnabled) return (yield* Ref.get(sessions)).get(threadId)?.tools;
+      return Array.from(userTools.get(threadId)?.values() ?? []).at(-1);
+    }),
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
       const current = yield* Ref.get(sessions);
       if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
@@ -302,6 +332,7 @@ const make = Effect.gen(function* () {
       return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
+      userTools.delete(threadId);
       return Ref.update(sessions, (current) => {
         const next = new Map(current);
         next.delete(threadId);
@@ -504,4 +535,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(McpProviderSessions, make);
+export const layerWithBuiltIn = (enabled: boolean) =>
+  Layer.effect(McpProviderSessions, make(enabled));
+export const layer = layerWithBuiltIn(true);

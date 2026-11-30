@@ -21,6 +21,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import { agentApprovalAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
@@ -78,6 +79,29 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const withRevocation = handlers.handle("revoke", ({ payload }) =>
+      Effect.gen(function* () {
+        yield* noStore;
+        // RFC 7009 §2.2: an unknown or already revoked token gets the same 200 as a revoked one.
+        if (payload.token === undefined) return;
+        yield* environmentAuth
+          .revokeMcpClientToken(Redacted.value(payload.token))
+          .pipe(Effect.orDie);
+      }),
+    );
+    const settings = yield* ServerSettings.ServerSettingsService;
+    if (settings.managedPolicy?.limits?.t3McpServer === false) {
+      const unavailable = () => Effect.succeed(HttpServerResponse.empty({ status: 404 }));
+      return withRevocation
+        .handleRaw("protectedResource", unavailable)
+        .handleRaw("mcpProtectedResource", unavailable)
+        .handleRaw("authorizationServer", unavailable)
+        .handleRaw("register", unavailable)
+        .handleRaw("authorize", unavailable)
+        .handleRaw("approval", unavailable)
+        .handleRaw("decision", unavailable)
+        .handleRaw("token", unavailable);
+    }
     const cloudLink = yield* CloudLink.CloudLink;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const hostedAppUrl = yield* agentApprovalAppUrlConfig.pipe(
@@ -103,7 +127,7 @@ export const layer = HttpApiBuilder.group(
     const protectedResource = () =>
       requestUrls.pipe(Effect.map(McpOAuth.protectedResourceMetadata));
 
-    return handlers
+    return withRevocation
       .handle("protectedResource", protectedResource)
       .handle("mcpProtectedResource", protectedResource)
       .handle("authorizationServer", () =>
@@ -207,16 +231,6 @@ export const layer = HttpApiBuilder.group(
         Effect.gen(function* () {
           yield* noStore;
           return yield* oauth.exchangeCode({ request, urls: yield* requestUrls, token: payload });
-        }),
-      )
-      .handle("revoke", ({ payload }) =>
-        Effect.gen(function* () {
-          yield* noStore;
-          // RFC 7009 §2.2: an unknown or already revoked token gets the same 200 as a revoked one.
-          if (payload.token === undefined) return;
-          yield* environmentAuth
-            .revokeMcpClientToken(Redacted.value(payload.token))
-            .pipe(Effect.orDie);
         }),
       );
   }),

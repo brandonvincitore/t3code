@@ -44,7 +44,7 @@ import {
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -986,8 +986,20 @@ function makeKiroAcpAdapterFlavor(
 }
 
 export const makeKiroAdapterV2 = Effect.fn("makeKiroAdapterV2")(function* (
-  options: KiroAdapterV2Options,
+  input: KiroAdapterV2Options,
 ) {
+  const sessions = yield* McpProviderSessions.McpProviderSessions;
+  // A server started from another agent's shell can inherit that thread's bridge credentials.
+  const options = sessions.builtInEnabled
+    ? input
+    : {
+        ...input,
+        environment: Object.fromEntries(
+          Object.entries(input.environment).filter(
+            ([name]) => !name.toUpperCase().startsWith("T3_ACP_MCP_"),
+          ),
+        ),
+      };
   const secretStorage = yield* makeKiroSecretStorage(options.environment, options.instanceId);
   const host = yield* ProviderHost.ProviderHost;
   const history = yield* makeKiroNativeHistory(options.environment, {

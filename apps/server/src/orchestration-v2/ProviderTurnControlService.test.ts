@@ -25,6 +25,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -326,6 +327,7 @@ it.effect(
       );
       const layerSessionManager = layerSessions(oldSessionId, runtime);
       const layerControl = ProviderTurnControlService.layer.pipe(
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mergeAll(
             layerProjection,
@@ -406,6 +408,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         Effect.sync(() => void steered.push(input)),
     } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
     const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(() =>

@@ -417,7 +417,7 @@ describe("provider projection", () => {
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
-    const projected = projectComposerContextForProvider({
+    const input = {
       text: "Compare with [Old title](t3-context://v1/thread/thread_abc)",
       records: [
         {
@@ -430,7 +430,11 @@ describe("provider projection", () => {
           title: "Fix login flow",
         },
       ],
-    });
+    } as const;
+    const projected = projectComposerContextForProvider(input);
+    const disabled = projectComposerContextForProvider({ ...input, t3McpAvailable: false });
+    expect(disabled).toContain("threadId: abc");
+    expect(disabled).not.toContain("t3_thread_read");
     expect(projected.startsWith("Compare with [Thread: Old title; ref=thread_abc]")).toBe(true);
     expect(projected).toContain('<context kind="thread" id="thread_abc">');
     expect(projected).toContain("threadId: abc");

@@ -16,6 +16,8 @@ Choose a model from your signed-in Kiro account. Models with adjustable effort e
 
 ## MCP Servers
 
+An organization can disable the built-in `t3-code` server through [managed policy](managed-policy.md). Kiro then receives only independently configured MCP servers. Native Kiro questions, workflows, subagents and credit reporting continue over ACP. Agent access to T3 browser tools and T3 cross-thread orchestration requires the built-in server.
+
 Kiro threads load the MCP servers in your Kiro configuration. Open **MCP servers** in a
 conversation's Servers panel to refresh connection and authentication status. When the installed
 CLI supports reconnect and a local browser can receive its callback, use **Sign in** there.

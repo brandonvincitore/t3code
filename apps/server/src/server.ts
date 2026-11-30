@@ -30,7 +30,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
+import { FetchHttpClient, HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -96,6 +96,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import { MCP_HTTP_PATH } from "./httpCors.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -841,7 +842,15 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
-      McpProviderSessions.layer,
+      Layer.unwrap(
+        ManagedPolicy.ManagedPolicy.pipe(
+          Effect.map((policy) =>
+            McpProviderSessions.layerWithBuiltIn(
+              ManagedPolicy.deniedBy(policy, "t3McpServer") === undefined,
+            ),
+          ),
+        ),
+      ).pipe(Layer.provide(ManagedPolicy.layer)),
     ),
   ),
   Layer.provideMerge(
@@ -935,11 +944,19 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
   ),
-  McpHttpServer.layer.pipe(
-    Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
-    Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
+  Layer.unwrap(
+    ManagedPolicy.ManagedPolicy.pipe(
+      Effect.map((policy) =>
+        ManagedPolicy.deniedBy(policy, "t3McpServer") === undefined
+          ? McpHttpServer.layer.pipe(
+              Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+              Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+              Layer.provide(ProjectionStoreV2.layer),
+            )
+          : HttpRouter.add("*", MCP_HTTP_PATH, HttpServerResponse.empty({ status: 404 })),
+      ),
+    ),
+  ).pipe(Layer.provide(ManagedPolicy.layer)),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),

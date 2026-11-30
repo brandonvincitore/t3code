@@ -1343,16 +1343,17 @@ function acpMcpContext(
   mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
+  servers: ReadonlyArray<ResolvedMcpServer> = [],
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
 ): AcpMcpContext {
+  const userServers = acpUserMcpServers(servers, resolveCommand);
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    return { servers: userServers, acpServers: [], httpServers: [] };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -2707,15 +2708,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const { flavor, selfInvocation: self } = options;
-  const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
+  const callLauncher = mcpSessions.builtInEnabled
+    ? yield* writeAcpMcpCallLauncher(host.paths.stateDir)
+    : undefined;
   const resolveExecutable = yield* SpawnExecutableResolution;
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
   // Absolute paths for the user's stdio servers; one not found is sent as typed.
   // Each server's own env (a PATH of its own, say) applies to finding its command.
-  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
+  const resolveCommands = (servers: ReadonlyArray<ResolvedMcpServer>) =>
     Effect.forEach(
-      (session?.tools?.servers ?? []).flatMap((server) =>
+      servers.flatMap((server) =>
         server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
       ),
       ({ name, command, env }) =>
@@ -2738,15 +2741,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
-          const commands = yield* resolveCommands(session);
-          return acpMcpContext(
+          const servers =
+            (session?.tools ?? (yield* mcpSessions.readTools(threadId)))?.servers ?? [];
+          const commands = yield* resolveCommands(servers);
+          const context = acpMcpContext(
             session,
             self,
             flavor.mcpOverHttp,
             flavor.deferMcpTools,
             callLauncher,
+            servers,
             (server, command) => commands.get(server) ?? command,
           );
+          return mcpSessions.builtInEnabled
+            ? context
+            : { ...context, processEnvironment: { T3CODE_THREAD_ID: threadId } };
         });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
@@ -12076,13 +12085,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             deliveredContext,
             isNativeSlashCommand,
           );
-          const text = t3AcpPromptWithInstructions({
-            prompt: messageText,
-            state: instructionState,
-            ...(previousInstructionState === undefined || compactionMarker !== undefined
-              ? {}
-              : { previousState: previousInstructionState }),
-          });
+          const text = !mcpSessions.builtInEnabled
+            ? messageText
+            : t3AcpPromptWithInstructions({
+                prompt: messageText,
+                state: instructionState,
+                ...(previousInstructionState === undefined || compactionMarker !== undefined
+                  ? {}
+                  : { previousState: previousInstructionState }),
+              });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
@@ -12095,6 +12106,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
+            mcpSessions.builtInEnabled &&
             !isNativeSlashCommand &&
             (compactionMarker !== undefined ||
               (yield* Ref.get(promptRuntimeInstructions)).get(sessionId) !== runtimeInstructions);

@@ -95,15 +95,18 @@ import {
   makeKiroSkills,
 } from "@t3tools/provider-kiro/testing";
 
-const testLayer = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+const kiroTestLayer = (builtInMcpEnabled: boolean) =>
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    IdAllocator.layer,
+    McpProviderSessions.layerWithBuiltIn(builtInMcpEnabled),
+    TestProviderHost.layer().pipe(
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
+const testLayer = kiroTestLayer(true);
 
 const SESSION_ID = "sess_abb5e0cf-d4a2-4360-9f03-2f8f0889a707";
 const decodeKiroTestSettings = Schema.decodeSync(KiroSettings);
@@ -6239,6 +6242,68 @@ describe("KiroAdapterV2 early Stop", () => {
 });
 
 describe("KiroAdapterV2 MCP tools", () => {
+  it.effect.each(["new", "load"] as const)(
+    "managed policy omits T3's server and instructions on session/%s and subsequent prompts",
+    (activation) =>
+      Effect.gen(function* () {
+        const scenario = `managed-mcp-${activation}`;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const url = "https://approved.example/mcp";
+        yield* sessions.setTools(ThreadId.make(`thread-kiro-${scenario}`), {
+          servers: [{ name: "approved", transport: { type: "http", url, headers: [] } }],
+          disabledSkills: [],
+          fingerprint: "approved",
+        });
+        const method = `session/${activation}`;
+        const prompt = outbound("session/prompt", {
+          sessionId: SESSION_ID,
+          prompt: [{ type: "text", text: "Say hello" }],
+        });
+        yield* runKiroScript({
+          scenario,
+          ...(activation === "load" ? { initialNativeThreadId: SESSION_ID } : {}),
+          inspectRuntime: (input) => {
+            assert.deepEqual(input.acpMcpServers, []);
+            assert.deepEqual(input.httpMcpServers, []);
+            assert.isUndefined(input.processEnvironment?.T3_ACP_MCP_ENDPOINT);
+            assert.isUndefined(input.processEnvironment?.T3_ACP_MCP_AUTHORIZATION);
+          },
+          frames: [
+            outbound("initialize"),
+            answer("initialize", KIRO_V3_INITIALIZE),
+            outbound(method, {
+              ...(activation === "load" ? { sessionId: SESSION_ID } : {}),
+              cwd: "<workspace>",
+              mcpServers: [{ type: "http", name: "approved", url, headers: [] }],
+            }),
+            answer(method, sessionSetup([])),
+            prompt,
+            update({
+              sessionUpdate: "session_info_update",
+              _meta: {
+                kiro: {
+                  kind: "summarization_completed",
+                  conversationSummary: "Earlier work",
+                  truncated: false,
+                },
+              },
+            }),
+            answer("session/prompt", { stopReason: "end_turn" }),
+            prompt,
+            answer("session/prompt", { stopReason: "end_turn" }),
+            ...closeSession,
+          ],
+          drive: ({ events, startTurn, startTurnOn }) =>
+            Effect.gen(function* () {
+              yield* startTurn;
+              assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+              yield* startTurnOn(2, "default");
+              assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+            }),
+        });
+      }).pipe(Effect.provide(kiroTestLayer(false)), Effect.scoped),
+  );
+
   // Probed live on Kiro 2.33.1 against a stdio MCP server named t3-code, without
   // the permission round trip. Kiro titles the call "@t3-code/html_render", names
   // it in `tool_id`, and keeps only the result's text.

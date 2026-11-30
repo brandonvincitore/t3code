@@ -108,6 +108,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "Connect",
   },
   {
+    id: "T3McpServer",
+    title: "Allow the T3 Code MCP server",
+    help: "Disabled turns off the built-in MCP server. Kiro omits the built-in server and T3 system instructions. Independently configured ACP servers remain available.",
+    toggle: "T3McpServer",
+  },
+  {
     id: "ScheduledTasks",
     title: "Allow scheduled tasks",
     help: "Disabled stops every scheduled task, webhook tasks included. Existing tasks are kept but do not run.",

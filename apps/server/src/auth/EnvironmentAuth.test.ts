@@ -38,9 +38,12 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
     }),
   ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-auth-server-test-" })));
 
-const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
+const layerEnvironmentAuth = (
+  overrides?: Partial<ServerConfig.ServerConfig["Service"]>,
+  document?: Parameters<typeof ManagedPolicy.layerTest>[0],
+) =>
   EnvironmentAuth.layer.pipe(
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ManagedPolicy.layerTest(document)),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
@@ -528,6 +531,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           "ServerAuthInvalidCredentialError",
         );
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("refuses to issue or accept MCP credentials under managed policy", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const issue = yield* auth
+          .issueMcpClientSession({
+            label: "thread CLI",
+            access: "full-access",
+            peerLink: false,
+            client: requestMetadata,
+          })
+          .pipe(Effect.flip);
+        const authenticate = yield* auth
+          .authenticateMcpClient(makeBearerRequest("previous-token"))
+          .pipe(Effect.flip);
+        expect(issue._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(authenticate._tag).toBe("ServerAuthInvalidCredentialError");
+        if (issue._tag === "ServerAuthInvalidCredentialError")
+          expect(issue.diagnostic).toContain("Example Corp");
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuth(undefined, {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { t3McpServer: false },
+          }),
+        ),
+      ),
     );
 
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>

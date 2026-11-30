@@ -710,6 +710,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 });
 
 function layerTest(input: {
+  readonly builtInMcpEnabled?: boolean;
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
@@ -756,6 +757,7 @@ function layerTest(input: {
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
 }) {
+  const layerProviderMcp = McpProviderSessions.layerWithBuiltIn(input.builtInMcpEnabled ?? true);
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
       ? layerFlakyReleaseEventSink(input.flakyReleaseWrites)
@@ -839,14 +841,14 @@ function layerTest(input: {
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
-    McpProviderSessions.layer,
+    layerProviderMcp,
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
+          layerRegistry.pipe(Layer.provideMerge(layerProviderMcp)),
           CommandOutputHub.layer.pipe(
             Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
           ),
@@ -2819,6 +2821,49 @@ it("ProviderSessionManagerV2 counts a delegated task as a wake only while its re
     }),
   );
 });
+
+it.effect("opens a managed session with user tools and no built-in credential", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const mcpConfigs = yield* Ref.make<
+      ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+    >([]);
+    const transport = { type: "http" as const, url: "https://approved.example/mcp", headers: [] };
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("managed-mcp");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      assert.deepEqual(yield* Ref.get(mcpConfigs), [undefined]);
+      assert.deepEqual((yield* sessions.readTools(threadId))?.servers, [
+        { name: "approved", transport },
+      ]);
+      yield* manager.close(providerSessionId);
+      assert.isUndefined(yield* sessions.readTools(threadId));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          mcpConfigs,
+          builtInMcpEnabled: false,
+          serverSettingsLayer: ServerSettings.layerTest({
+            mcpServers: { approved: { enabled: true, transport } },
+          }),
+        }),
+      ),
+    );
+  }),
+);
 
 it.effect(
   "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",

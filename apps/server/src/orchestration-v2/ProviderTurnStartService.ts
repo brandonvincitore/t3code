@@ -412,6 +412,8 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const t3McpAvailable = managedPolicy?.limits?.t3McpServer !== false;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -827,6 +829,16 @@ export const layer: Layer.Layer<
           });
         },
       );
+      if (run.outputSchema !== undefined && managedPolicy?.limits?.t3McpServer === false) {
+        yield* settleStartFailure({
+          signal: "structured-output-unavailable",
+          title: "Structured output unavailable",
+          error: new Error(
+            `Collecting structured output requires the T3 Code MCP server, which is disabled by ${managedPolicy.organization}.`,
+          ),
+        });
+        return;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -888,6 +900,7 @@ export const layer: Layer.Layer<
               providerAuth.tryHandlePromptCommand({
                 instanceId: authInstanceId,
                 text: projectComposerContextForProvider({
+                  t3McpAvailable,
                   text: providerMessage.text,
                   records: providerMessage.context?.records ?? [],
                 }),
@@ -1344,6 +1357,7 @@ export const layer: Layer.Layer<
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
+          t3McpAvailable,
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
@@ -2203,6 +2217,7 @@ export const layer: Layer.Layer<
           );
           resumedBudget = budget;
           const fits = yield* deliverContextHandoffs({
+            t3McpAvailable,
             handoffs: [...effectiveHandoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget,
@@ -2218,6 +2233,7 @@ export const layer: Layer.Layer<
           const freshContext = handoffContextForThread(freshThread);
           const { handoff } = yield* recoveryHandoff;
           const fitsFresh = yield* deliverContextHandoffs({
+            t3McpAvailable,
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budgetWithAttachments(resumedRetryHandoff.attachments),
@@ -2578,6 +2594,7 @@ export const layer: Layer.Layer<
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           const delivery = yield* deliverContextHandoffs({
+            t3McpAvailable,
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
             providerThread: targetThread,

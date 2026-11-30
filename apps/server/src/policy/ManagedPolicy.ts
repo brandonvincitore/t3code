@@ -71,6 +71,7 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
   capability:
+    | "t3McpServer"
     | "scheduledTasks"
     | "webhookTasks"
     | "telemetry"
@@ -138,6 +139,7 @@ function summarizeLimits(
     maxRuntimeMode,
     clients,
     scheduledTasks,
+    t3McpServer,
     webhookTasks,
     telemetry,
     browserCookieImport,
@@ -151,6 +153,7 @@ function summarizeLimits(
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
     ...(connect ? {} : { connect: false }),
+    ...(t3McpServer === undefined ? {} : { t3McpServer }),
     ...(scheduledTasks === undefined ? {} : { scheduledTasks }),
     ...(scheduledTasks === false
       ? { webhookTasks: false }

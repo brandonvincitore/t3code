@@ -72,8 +72,7 @@ and permission claims match what the protocol can enforce.
   read-only installs (such as Nix) manual-only.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
-- **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
-  keep turns working if that server is unreachable.
+- **T3 MCP tools.** Check the host’s managed policy before issuing a credential or advertising the built-in server. Kiro must also omit T3’s model instructions when the server is disabled. Keep independently configured ACP servers available.
 
 ## Model manifest
 

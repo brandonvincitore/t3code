@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
   MCP_PEER_LINK_SOFTWARE_ID,
+  managedCapabilityDenial,
   type PeerLink,
   type PeerLinkCreateInput,
   PeerLinkError,
@@ -251,10 +252,14 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
-  const enabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const mcpDenial = managedCapabilityDenial(serverSettings.managedPolicy, "t3McpServer");
+  const enabled =
+    mcpDenial === undefined
+      ? serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -512,7 +517,10 @@ const make = Effect.gen(function* () {
     keepLinked: boolean,
   ) {
     if (!(yield* enabled)) {
-      return yield* new PeerLinkError({ reason: "disabled", message: LINKED_ENVIRONMENTS_OFF });
+      return yield* new PeerLinkError({
+        reason: "disabled",
+        message: mcpDenial ?? LINKED_ENVIRONMENTS_OFF,
+      });
     }
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
@@ -729,6 +737,8 @@ const make = Effect.gen(function* () {
 
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
     function* (environmentId) {
+      if (mcpDenial !== undefined)
+        return yield* new PeerLinkError({ reason: "disabled", message: mcpDenial });
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
         message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,

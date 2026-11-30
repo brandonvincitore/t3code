@@ -102,6 +102,29 @@ const makeA = (
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
+
+it.effect("refuses a new link and access to a stored peer credential when MCP is disabled", () =>
+  Effect.gen(function* () {
+    const links = yield* PeerLinks.PeerLinks;
+    expect(yield* links.enabled).toBe(false);
+    const refused = yield* links.resolve(box.environmentId).pipe(Effect.flip);
+    expect(refused.reason).toBe("disabled");
+    expect(refused.message).toContain("Example Corp");
+    const create = yield* links
+      .link({ url: "http://127.0.0.1", pairingCode: "unused", access: "auto" })
+      .pipe(Effect.flip);
+    expect(create.reason).toBe("disabled");
+  }).pipe(
+    Effect.provide(
+      layerLinkingEnvironment(laptop, undefined, undefined, {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: { t3McpServer: false },
+      }),
+    ),
+  ),
+);
+
 const probe = (
   a: Effect.Success<ReturnType<typeof makeA>>,
   limits: PeerMcpClient.PeerCallLimits = { runtimeMode: "full-access", interactionMode: "default" },

@@ -9,7 +9,7 @@ import {
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -59,6 +59,7 @@ const notLinked: EnvironmentCloudLinkStateResult = {
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
+  t3McpServer = true,
 ) =>
   Layer.mergeAll(
     Layer.effectDiscard(
@@ -69,7 +70,12 @@ const makeLayerRoutes = (
       Layer.provide(
         McpOAuthHttp.layer.pipe(
           Layer.provide(McpOAuth.layer),
-          Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+          Layer.provide(
+            ServerSettings.layerTest(
+              { linkedEnvironmentsEnabled: true },
+              { organization: "Example", lockedSettings: [], limits: { t3McpServer } },
+            ),
+          ),
           Layer.provide(
             Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
           ),
@@ -112,14 +118,19 @@ type Handler = (request: Request) => Effect.Effect<Response>;
 const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
   linkState = notLinked,
+  t3McpServer = true,
 ) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const context = Context.make(SecureRandom.SecureRandom, random);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
-    const layerRoutes = makeLayerRoutes((auth) => {
-      routerAuth = auth;
-    }, linkState);
+    const layerRoutes = makeLayerRoutes(
+      (auth) => {
+        routerAuth = auth;
+      },
+      linkState,
+      t3McpServer,
+    );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -131,6 +142,33 @@ const withRoutes = <A, E>(
       (web) => Effect.promise(() => web.dispose()),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+it.effect("withholds MCP discovery, registration and token exchange under managed policy", () =>
+  withRoutes(
+    (handler) =>
+      Effect.gen(function* () {
+        for (const path of [
+          "/.well-known/oauth-authorization-server",
+          "/.well-known/oauth-protected-resource",
+          "/.well-known/oauth-protected-resource/mcp",
+          "/oauth/mcp/authorize",
+        ]) {
+          assert.equal((yield* handler(at(path))).status, 404, path);
+        }
+        for (const path of [
+          "/oauth/mcp/register",
+          "/oauth/mcp/token",
+          "/oauth/mcp/approval",
+          "/oauth/mcp/decision",
+        ]) {
+          assert.equal((yield* handler(at(path, { method: "POST" }))).status, 404, path);
+        }
+        assert.equal((yield* handler(at("/oauth/mcp/revoke", form({ token: "old" })))).status, 200);
+      }),
+    notLinked,
+    false,
+  ),
+);
 
 const json = <A>(response: Response) => Effect.promise(() => response.json() as Promise<A>);
 

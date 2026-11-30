@@ -87,6 +87,7 @@ export const ManagedPolicyLimits = Schema.Struct({
   connect: Schema.optionalKey(Schema.Boolean),
   /** `false` stops every scheduled task, webhook tasks included. */
   scheduledTasks: Schema.optionalKey(Schema.Boolean),
+  t3McpServer: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
@@ -109,6 +110,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   /** `false` also when `clients` leaves out `remote`, since Connect is remote access. */
   connect: Schema.optionalKey(Schema.Boolean),
   scheduledTasks: Schema.optionalKey(Schema.Boolean),
+  t3McpServer: Schema.optionalKey(Schema.Boolean),
   /** `false` also when `scheduledTasks` is `false`. */
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
@@ -238,6 +240,7 @@ const CAPABILITY_LABELS = {
   remoteClients: "connecting from other devices",
   connect: "T3 Connect",
   scheduledTasks: "scheduled tasks",
+  t3McpServer: "the T3 Code MCP server",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",

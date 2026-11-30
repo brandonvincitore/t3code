@@ -111,6 +111,7 @@ export const WINDOWS_POLICY_VALUES = {
   Settings: { type: "json", path: ["settings"] },
   MaxRuntimeMode: { type: "string", path: ["limits", "maxRuntimeMode"] },
   Connect: { type: "boolean", path: ["limits", "connect"] },
+  T3McpServer: { type: "boolean", path: ["limits", "t3McpServer"] },
   ScheduledTasks: { type: "boolean", path: ["limits", "scheduledTasks"] },
   WebhookTasks: { type: "boolean", path: ["limits", "webhookTasks"] },
   Telemetry: { type: "boolean", path: ["limits", "telemetry"] },
