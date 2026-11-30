@@ -39,7 +39,8 @@ export class ThreadTitleRegenerationService extends Context.Service<
     readonly synchronize: (input: {
       readonly threadId: ThreadId;
       readonly title: string;
-      readonly updatedAt: string;
+      readonly lastRegenerationRequestId?: CommandId | undefined;
+      readonly updatedAt?: string | undefined;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<void>;
     readonly execute: (input: {
@@ -133,15 +134,26 @@ const make = Effect.gen(function* () {
         const current = yield* read;
         const bound = current.providerThreads.find((entry) => entry.id === input.providerThreadId);
         const activeRuntime = yield* providerSessions.get(providerThread.providerSessionId!);
+        const lastRegeneration = current.thread.lastTitleRegeneration;
+        // Older outbox entries carry the title completion time instead of a regeneration ID.
+        const sameGeneration =
+          input.updatedAt === undefined
+            ? lastRegeneration?.requestId === input.lastRegenerationRequestId
+            : lastRegeneration == null ||
+              DateTime.formatIso(lastRegeneration.completedAt) < input.updatedAt ||
+              (lastRegeneration.status === "renamed" &&
+                DateTime.formatIso(lastRegeneration.completedAt) === input.updatedAt);
         return (
           Option.isSome(activeRuntime) &&
           activeRuntime.value === runtime.value &&
+          current.thread.archivedAt === null &&
+          current.thread.deletedAt === null &&
           current.thread.activeProviderThreadId === providerThread.id &&
           current.thread.providerInstanceId === providerThread.providerInstanceId &&
           current.thread.title === input.title &&
           (current.thread.titleRenamed ?? current.thread.titleManuallySet) !== true &&
           current.thread.titleRegeneration == null &&
-          DateTime.formatIso(current.thread.updatedAt) === input.updatedAt &&
+          sameGeneration &&
           bound?.providerSessionId === providerThread.providerSessionId &&
           bound?.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId
         );

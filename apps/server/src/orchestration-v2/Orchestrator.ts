@@ -5912,7 +5912,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: {
             type: "thread-title.sync" as const,
             title: updatedThread.title,
-            updatedAt: DateTime.formatIso(updatedThread.updatedAt),
+            lastRegenerationRequestId: updatedThread.lastTitleRegeneration?.requestId,
             providerThreadId: titleProviderThreadId,
           },
         },

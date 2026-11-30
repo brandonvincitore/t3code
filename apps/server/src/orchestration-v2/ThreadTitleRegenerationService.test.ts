@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
   TextGenerationError,
@@ -32,6 +33,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -55,6 +57,10 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly runtime?: Pick<
+      ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      "instanceId" | "providerSessionId" | "syncGeneratedTitle"
+    >;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -105,6 +111,14 @@ function makeHarness(
         layerThreadManagement,
         layerProjectedProjects,
         Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: (id) =>
+            options.runtime?.providerSessionId === id
+              ? Effect.succeedSome(
+                  options.runtime as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+                )
+              : Effect.succeedNone,
+        }),
         layerServerSettings,
         NodeServices.layer,
       ),
@@ -729,6 +743,103 @@ describe("ThreadTitleRegenerationService", () => {
         assert.equal(projection.thread.titleRegeneration?.requestId, currentRequest);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect.each(["current", "legacy"] as const)(
+    "forwards a generated title after checkpoint capture touches the thread (%s outbox)",
+    (format) => {
+      const providerSessionId = ProviderSessionId.make("session:title:checkpoint");
+      const forwarded: string[] = [];
+      const harness = makeHarness({
+        runtime: {
+          providerSessionId,
+          instanceId: modelSelection.instanceId,
+          syncGeneratedTitle: ({ appThread, isCurrent }) =>
+            Effect.gen(function* () {
+              if (yield* isCurrent) forwarded.push(appThread.title);
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleService = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = yield* createThread({
+          command: "command:title:checkpoint:create",
+          thread: "thread:title:checkpoint",
+          title: "New thread",
+        });
+        const requestId = CommandId.make("command:title:checkpoint:first");
+        const seed = "Investigate the flaky login test";
+        yield* dispatchUserMessage({ command: requestId, threadId, text: seed, titleSeed: seed });
+        const projection = yield* threads.getThreadProjection(threadId);
+        const [providerThread] = projection.providerThreads;
+        const [run] = projection.runs;
+        assert(providerThread && run);
+        const capturedAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:title:bound"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: capturedAt,
+              payload: {
+                ...providerThread,
+                status: "idle",
+                providerSessionId,
+                nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+              },
+            },
+          ],
+        });
+        yield* TestClock.adjust("7 millis");
+        const kind = {
+          type: "initial" as const,
+          messageId: MessageId.make(`${requestId}:message`),
+        };
+        yield* titleService.execute({ threadId, requestId, kind });
+        const effects = yield* outbox.listByCommandId(
+          CommandId.make(`${requestId}:title-complete`),
+        );
+        const sync = effects.find((effect) => effect.request.type === "thread-title.sync")?.request;
+        assert(sync?.type === "thread-title.sync");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:title:checkpoint-run"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: capturedAt,
+              payload: { ...run, status: "completed", completedAt: capturedAt },
+            },
+          ],
+        });
+        const synchronize = titleService.synchronize(
+          format === "current"
+            ? { threadId, ...sync }
+            : {
+                threadId,
+                title: sync.title,
+                providerThreadId: sync.providerThreadId,
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+              },
+        );
+        yield* synchronize;
+        assert.deepEqual(forwarded, ["Generated title"]);
+
+        const newerRequest = yield* armRegeneration({ command: "command:title:again", threadId });
+        yield* titleService.execute({
+          threadId,
+          requestId: newerRequest,
+          kind: { type: "regenerate" },
+        });
+        yield* synchronize;
+        assert.deepEqual(forwarded, ["Generated title"]);
+      }).pipe(Effect.provide(harness.layer));
+    },
   );
 
   it.effect("lands the regenerated title from the conversation digest", () =>

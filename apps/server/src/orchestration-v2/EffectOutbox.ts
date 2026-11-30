@@ -138,7 +138,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread-title.sync"),
     title: Schema.String,
-    updatedAt: Schema.String,
+    lastRegenerationRequestId: Schema.optional(CommandId),
+    updatedAt: Schema.optional(Schema.String),
     providerThreadId: ProviderThreadId,
   }),
   Schema.Struct({
