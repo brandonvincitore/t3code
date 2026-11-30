@@ -8059,23 +8059,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             notification.sessionId === (yield* Ref.get(activeSessionId)) &&
             (yield* Ref.get(loadingSessionId)) === null
           ) {
-            if (yield* Ref.get(stoppedRunQuarantine)) return;
             const native = flavor.nativeTurnUpdate(notification);
             if (native !== undefined && "replay" in native) return;
+            const stopped = yield* Ref.get(stoppedRunQuarantine);
             if (native?.boundary === "start" && !observedNativeTurns.has(native.id)) {
-              observedNativeTurns.add(native.id);
-              if (observedNativeTurns.size > 128)
-                observedNativeTurns.delete(observedNativeTurns.values().next().value!);
-              latestNativeTurnId = native.id;
-              if (
-                context !== null &&
+              const foreground =
+                context?.nativeThreadId === notification.sessionId &&
                 !context.finalized &&
                 !context.promptSettled &&
                 native.messageId === context.input.message.messageId &&
-                !acpIsProviderContinuationMessage(context.input.message)
-              ) {
-                context.foregroundNativeTurnId = native.id;
-              } else {
+                !acpIsProviderContinuationMessage(context.input.message);
+              // Stop may be waiting for this first start. Bind its cost without admitting more work.
+              if (
+                stopped &&
+                (!foreground ||
+                  targetRuntime !== runtime ||
+                  context.foregroundNativeTurnId !== undefined ||
+                  settledCreditTurns.has(creditTurnRouteKey(notification.sessionId, native.id)))
+              )
+                return;
+              observedNativeTurns.add(native.id);
+              if (observedNativeTurns.size > 128)
+                observedNativeTurns.delete(observedNativeTurns.values().next().value!);
+              if (foreground) context.foregroundNativeTurnId = native.id;
+              if (stopped) return;
+              latestNativeTurnId = native.id;
+              if (!foreground) {
                 if (context !== null && !context.finalized && context.promptSettled)
                   yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
                 nativeWakeTurns.push({ id: native.id, notifications: [] });
@@ -8083,24 +8092,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }
             const nativeId = native?.id ?? drainingNativeTurnId ?? latestNativeTurnId;
-            const queued = nativeWakeTurns.find((turn) => turn.id === nativeId);
+            const queued = stopped
+              ? undefined
+              : nativeWakeTurns.find((turn) => turn.id === nativeId);
             if (queued !== undefined) {
               queued.notifications.push(notification);
               return;
             }
+            const usage = native?.turnCreditUsage;
             if (
-              native !== undefined &&
-              native.turnCreditUsage !== undefined &&
+              usage !== undefined &&
               targetRuntime === runtime &&
-              native.turnCreditUsage.nativeSessionId === notification.sessionId
+              usage.nativeSessionId === notification.sessionId &&
+              usage.nativeTurnId === native?.id
             ) {
-              const key = creditTurnRouteKey(notification.sessionId, native.id);
+              const key = creditTurnRouteKey(usage.nativeSessionId, usage.nativeTurnId);
               const settled = settledCreditTurns.get(key);
               if (settled !== undefined) {
-                const turnCreditUsage = mergeTurnCredits(
-                  settled.turn.turnCreditUsage,
-                  native.turnCreditUsage,
-                );
+                const turnCreditUsage = mergeTurnCredits(settled.turn.turnCreditUsage, usage);
                 if (turnCreditUsage !== settled.turn.turnCreditUsage) {
                   const turn = { ...settled.turn, turnCreditUsage };
                   settledCreditTurns.set(key, { threadId: settled.threadId, turn });
@@ -8113,15 +8122,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   });
                 }
               } else if (
-                context?.nativeThreadId === notification.sessionId &&
-                context.foregroundNativeTurnId === native.id
+                context?.nativeThreadId === usage.nativeSessionId &&
+                context.foregroundNativeTurnId === usage.nativeTurnId
               ) {
-                context.turnCreditUsage = mergeTurnCredits(
-                  context.turnCreditUsage,
-                  native.turnCreditUsage,
-                );
+                context.turnCreditUsage = mergeTurnCredits(context.turnCreditUsage, usage);
               }
             }
+            if (stopped) return;
             if (
               native?.boundary === "end" &&
               context?.foregroundNativeTurnId === native.id &&

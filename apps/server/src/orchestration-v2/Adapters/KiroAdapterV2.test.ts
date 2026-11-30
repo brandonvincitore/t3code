@@ -545,6 +545,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
     ) => Effect.Effect<void, ProviderAdapterV2Error>;
+    readonly stop: (providerTurnId: ProviderTurnId) => Effect.Effect<void, ProviderAdapterV2Error>;
     readonly respond: (
       requestId: RuntimeRequestId,
       decision: ProviderApprovalDecision,
@@ -787,6 +788,8 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
         });
       },
       interrupt: (providerTurnId) => session.interruptTurn({ providerThread, providerTurnId }),
+      stop: (providerTurnId) =>
+        session.interruptTurn({ providerThread, providerTurnId, requestRuntimeRestart: true }),
       respond: (requestId, decision) => session.respondToRuntimeRequest({ requestId, decision }),
       answerQuestion: (requestId, answers) =>
         session.respondToRuntimeRequest({
@@ -1919,6 +1922,25 @@ const terminalStatus = (events: ReadonlyArray<ProviderAdapterV2Event>) => {
   return terminal?.type === "turn.terminal" ? terminal.status : undefined;
 };
 
+const kiroCredits = (
+  turnId: string,
+  amount: number,
+  { executionId = turnId, replay = false }: { executionId?: string; replay?: boolean } = {},
+) =>
+  update({
+    sessionUpdate: "session_info_update",
+    _meta: {
+      kiro: {
+        kind: "turn_completion",
+        executionId,
+        turnId,
+        promptTurnSummaries: [{ unit: "credit", usage: amount }],
+        requestIds: ["request-1"],
+        ...(replay ? { replay: true } : {}),
+      },
+    },
+  });
+
 it.effect.each([
   "buffered",
   "streaming",
@@ -1936,20 +1958,6 @@ it.effect.each([
     const delivered = yield* Deferred.make<void>();
     const chunks = yield* Effect.forEach([1, 2, 3], () => Deferred.make<void>());
     const gate = makeProviderReplayGate(["native-wakes", "end-1", "end-2", "end-3"]);
-    const credits = (turnId: string, amount: number, replay = false) =>
-      update({
-        sessionUpdate: "session_info_update",
-        _meta: {
-          kiro: {
-            kind: "turn_completion",
-            executionId: turnId,
-            turnId,
-            promptTurnSummaries: [{ unit: "credit", usage: amount }],
-            requestIds: ["request-1"],
-            ...(replay ? { replay: true } : {}),
-          },
-        },
-      });
     const boundary = (turnId: string, kind: "turn_start" | "turn_end") =>
       update({
         sessionUpdate: "session_info_update",
@@ -2021,13 +2029,13 @@ it.effect.each([
           content: { type: "text", text: "Started three investigations." },
         }),
         boundary("original", "turn_end"),
-        credits("original", 0.000123456789),
-        credits("original", 0.000123456789),
+        kiroCredits("original", 0.000123456789),
+        kiroCredits("original", 0.000123456789),
         answer("session/prompt", { stopReason: "end_turn" }),
         ...(timing === "overlap" ? [turnPrompt] : []),
         { ...boundary("original", "turn_start"), label: "native-wakes" },
-        credits("unowned", 100),
-        credits("original", 100, true),
+        kiroCredits("unowned", 100),
+        kiroCredits("original", 100, { replay: true }),
         update({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Late original output." },
@@ -2110,16 +2118,16 @@ it.effect.each([
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: `Assessment ${n}.` },
           }),
-          ...(timing === "late-credits" ? [] : [credits(`wake-${n}`, n === 1 ? 0 : n / 100)]),
-          ...(timing === "credit-conflict" && n === 3 ? [credits(`wake-${n}`, 0.04)] : []),
-          credits("unowned", 100),
-          credits(`wake-${n}`, 100, true),
+          ...(timing === "late-credits" ? [] : [kiroCredits(`wake-${n}`, n === 1 ? 0 : n / 100)]),
+          ...(timing === "credit-conflict" && n === 3 ? [kiroCredits(`wake-${n}`, 0.04)] : []),
+          kiroCredits("unowned", 100),
+          kiroCredits(`wake-${n}`, 100, { replay: true }),
           {
             ...boundary(`wake-${n}`, "turn_end"),
             ...(timing === "streaming" ? { label: `end-${n}` } : {}),
           },
           boundary(`wake-${n}`, "turn_end"),
-          credits(`wake-${n}`, n === 1 ? 0 : n / 100),
+          kiroCredits(`wake-${n}`, n === 1 ? 0 : n / 100),
         ]),
         update({
           sessionUpdate: "session_info_update",
@@ -5776,6 +5784,15 @@ describe("KiroAdapterV2 early Stop", () => {
     frame: { kind: "notification", method: "session/cancel", params: { sessionId: SESSION_ID } },
   };
   const cancelled = answer("session/prompt", { stopReason: "cancelled" });
+  const foregroundCreditUsage = {
+    credits: 0.375,
+    usageScope: "main_agent",
+    coverage: "observed",
+    source: "providerReported",
+    nativeSessionId: SESSION_ID,
+    nativeTurnId: '["foreground","foreground"]',
+    requestIds: ["request-1"],
+  } satisfies OrchestrationV2ProviderTurn["turnCreditUsage"];
   const runningProviderTurnId = (event: ProviderAdapterV2Event) =>
     event.type === "provider_turn.updated" && event.providerTurn.status === "running"
       ? event.providerTurn.id
@@ -5789,6 +5806,7 @@ describe("KiroAdapterV2 early Stop", () => {
   const earlyStop = (input: {
     readonly frames: ReadonlyArray<Frame>;
     readonly gates: ReadonlyArray<string>;
+    readonly verifyTurn?: (events: ReadonlyArray<ProviderAdapterV2Event>) => void;
     readonly drive: (stop: {
       readonly replayGate: ProviderReplayGate;
       readonly cancelSent: Deferred.Deferred<void>;
@@ -5802,9 +5820,16 @@ describe("KiroAdapterV2 early Stop", () => {
       const cancelHeld = yield* Deferred.make<void>();
       const cancelSent = yield* Deferred.make<void>();
       const cancelWritten = yield* Deferred.make<void>();
+      let wakes = 0;
       yield* runKiroScript({
         scenario: "early-stop",
         replayGate,
+        continuationRequests: {
+          offer: () =>
+            Effect.sync(() => {
+              wakes++;
+            }),
+        },
         testHooks: {
           onCancelHeld: () => Deferred.succeed(cancelHeld, undefined).pipe(Effect.asVoid),
         },
@@ -5824,7 +5849,7 @@ describe("KiroAdapterV2 early Stop", () => {
           ...input.frames,
           ...closeSession,
         ],
-        drive: ({ events, startTurn, interrupt }) =>
+        drive: ({ events, startTurn, stop }) =>
           Effect.gen(function* () {
             const running = yield* Deferred.make<ProviderTurnId>();
             const turn = yield* collectTurn(
@@ -5838,21 +5863,24 @@ describe("KiroAdapterV2 early Stop", () => {
               ),
             ).pipe(Effect.forkChild);
             yield* startTurn;
-            const stop = yield* interrupt(yield* Deferred.await(running)).pipe(
+            const stopFiber = yield* stop(yield* Deferred.await(running)).pipe(
               Effect.exit,
               Effect.forkChild,
             );
             yield* Deferred.await(cancelHeld);
-            yield* input.drive({ replayGate, cancelSent, cancelWritten, stopFiber: stop });
+            yield* input.drive({ replayGate, cancelSent, cancelWritten, stopFiber });
             // Stop decides the run's outcome. A Stop Kiro never acknowledges leaves the
             // turn open, since Kiro may still be working, for the user to Force stop.
-            if (Exit.isSuccess(yield* Fiber.join(stop))) {
-              assert.equal(terminalStatus(yield* Fiber.join(turn)), "interrupted");
+            if (Exit.isSuccess(yield* Fiber.join(stopFiber))) {
+              const interrupted = yield* Fiber.join(turn);
+              assert.equal(terminalStatus(interrupted), "interrupted");
+              input.verifyTurn?.(interrupted);
             } else {
               assert.isUndefined(turn.pollUnsafe());
             }
           }),
       });
+      assert.equal(wakes, 0);
     }).pipe(Effect.provide(testLayer), Effect.scoped);
 
   /**
@@ -5883,6 +5911,184 @@ describe("KiroAdapterV2 early Stop", () => {
           assert.equal(yield* Deferred.isDone(cancelSent), input.expectCancel);
         }),
     });
+
+  it.effect.each(["during cancel", "after settlement"] as const)(
+    "records only correlated Kiro credits after Stop (%s)",
+    (timing) =>
+      Effect.gen(function* () {
+        const replayGate = makeProviderReplayGate(
+          timing === "after settlement" ? ["stopped-reports"] : [],
+        );
+        const reportsHandled = yield* Deferred.make<void>();
+        const scenario = "stopped-credits";
+        const reports = [
+          { ...kiroCredits("foreground", 0.375), label: "stopped-reports" },
+          kiroCredits("foreground", 0.375),
+          kiroCredits("foreground", 99, { executionId: "foreign" }),
+          kiroCredits("foreground", 99, { replay: true }),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Late output" },
+          }),
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: "late-tool",
+            title: "Late tool",
+            status: "in_progress",
+          }),
+          kiroInfo("late-wake", {
+            kind: "turn_start",
+            executionId: "wake",
+            turnId: "wake",
+            boundarySource: "observed",
+          }),
+          update({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Late thought" },
+          }),
+        ];
+        const requests: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
+        yield* runKiroScript({
+          scenario,
+          replayGate,
+          testHooks: {
+            afterPromptWireSettled: () =>
+              timing === "during cancel" ? Deferred.await(reportsHandled) : Effect.void,
+          },
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                requests.push(request);
+              }),
+          },
+          onSessionUpdate: ({ update }) =>
+            update.sessionUpdate === "agent_thought_chunk"
+              ? Deferred.succeed(reportsHandled, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          frames: [
+            ...openSessionFrames({
+              initialize: KIRO_V3_INITIALIZE,
+              configOptions: [modeOption, autopilotOption("on")],
+            }),
+            turnPrompt,
+            kiroInfo("foreground", {
+              kind: "turn_start",
+              executionId: "foreground",
+              turnId: "foreground",
+              boundarySource: "observed",
+              userMessageTag: `message:thread-kiro-${scenario}:1`,
+            }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Ready" },
+            }),
+            cancel,
+            ...(timing === "during cancel" ? [...reports, cancelled] : [cancelled, ...reports]),
+            turnPrompt,
+            answer("session/prompt", { stopReason: "end_turn" }),
+            ...closeSession,
+          ],
+          drive: ({ events, startTurn, stop, hasPendingBackgroundWork, startTurnOn }) =>
+            Effect.gen(function* () {
+              yield* startTurn;
+              const ready = Option.getOrThrow(
+                yield* events.pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.type === "turn_item.updated" &&
+                      event.turnItem.type === "assistant_message",
+                  ),
+                  Stream.runHead,
+                ),
+              );
+              assert(ready.type === "turn_item.updated" && ready.turnItem.providerTurnId);
+              const turnId = ready.turnItem.providerTurnId;
+              yield* stop(turnId);
+              const stopped = yield* collectTurn(events);
+              assert.equal(terminalStatus(stopped), "interrupted");
+              if (timing === "after settlement") replayGate.release("stopped-reports");
+              yield* Deferred.await(reportsHandled);
+              assert.isFalse(yield* hasPendingBackgroundWork);
+              yield* startTurnOn(2, "default");
+              const next = yield* collectTurn(events);
+              assert.equal(terminalStatus(next), "completed");
+              assert.isEmpty(requests);
+              const collected = [...stopped, ...next];
+              const billed = collected
+                .filter((event) => event.type === "provider_turn.updated")
+                .filter((event) => event.providerTurn.turnCreditUsage !== undefined);
+              assert.lengthOf(billed, 1);
+              assert.deepInclude(billed[0]?.providerTurn, {
+                id: turnId,
+                status: "interrupted",
+                turnCreditUsage: foregroundCreditUsage,
+              });
+              assert.equal(billed[0]?.creditUsageOnly === true, timing === "after settlement");
+              assert.isFalse(
+                collected.some(
+                  (event) =>
+                    event.type === "turn_item.updated" &&
+                    (event.turnItem.type === "dynamic_tool" ||
+                      ((event.turnItem.type === "assistant_message" ||
+                        event.turnItem.type === "reasoning") &&
+                        event.turnItem.text.includes("Late"))),
+                ),
+              );
+            }),
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect.each(["matching", "unrelated"] as const)(
+    "correlates a held Stop with the first observed turn_start (%s userMessageTag)",
+    (tag) => {
+      const start = (id: string) =>
+        kiroInfo(id, {
+          kind: "turn_start",
+          boundarySource: "observed",
+          executionId: id,
+          turnId: id,
+          userMessageTag: `message:thread-kiro-early-stop:${tag === "matching" ? 1 : 2}`,
+        });
+      return earlyStop({
+        gates: ["foreground"],
+        frames: [
+          start("foreground"),
+          cancel,
+          kiroCredits("foreground", 0.375),
+          start("other"),
+          kiroCredits("other", 99),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "After Stop" },
+          }),
+          cancelled,
+        ],
+        drive: ({ replayGate, stopFiber }) =>
+          Effect.gen(function* () {
+            replayGate.release("foreground");
+            assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopFiber)));
+          }),
+        verifyTurn: (events) => {
+          const turn = events.findLast(
+            (event) => event.type === "provider_turn.updated",
+          )?.providerTurn;
+          assert.isDefined(turn);
+          assert.equal(turn.status, "interrupted");
+          assert.deepEqual(
+            turn.turnCreditUsage,
+            tag === "matching" ? foregroundCreditUsage : undefined,
+          );
+          assert.isFalse(
+            events.some(
+              (event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+            ),
+          );
+        },
+      });
+    },
+  );
 
   it.effect("holds Stop past Kiro's message-id echo until its turn_start", () =>
     releaseInOrder({
