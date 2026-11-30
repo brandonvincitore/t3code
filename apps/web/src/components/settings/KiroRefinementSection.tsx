@@ -41,7 +41,7 @@ export function KiroRefinementSection(props: {
               }}
             >
               <SelectTrigger aria-label={gt("Kiro project")}>
-                <SelectValue />
+                <SelectValue>{project.title}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {props.projects.map((item) => (
