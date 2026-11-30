@@ -294,7 +294,16 @@ function armRegeneration(input: { readonly command: string; readonly threadId: T
 }
 
 /** Forks a source thread at its middle run, between a rolled-back run and later work. */
-function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = true) {
+function forkSeededSource(
+  prefix: string,
+  options: {
+    readonly sideChat?: boolean;
+    readonly latestStable?: boolean;
+    readonly rollbackPriorRun?: boolean;
+    readonly title?: string;
+    readonly creationSource?: "web" | "mobile" | "mcp";
+  } = {},
+) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const sourceThreadId = yield* createThread({
@@ -307,7 +316,7 @@ function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = t
       ordinal: 1,
       user: "Rolled back attempt",
       assistant: "Discarded.",
-      status: rollbackPriorRun ? "rolled_back" : "completed",
+      status: options.rollbackPriorRun === false ? "completed" : "rolled_back",
     });
     yield* TestClock.adjust(1);
     const forkRunId = RunId.make(`${prefix}:run:1`);
@@ -331,10 +340,13 @@ function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = t
       commandId: CommandId.make(`${prefix}:fork`),
       sourceThreadId,
       targetThreadId: forkThreadId,
-      sourcePoint: { type: "run", runId: forkRunId },
-      sideChat,
-      createdBy: "user",
-      creationSource: "web",
+      sourcePoint: options.latestStable
+        ? { type: "latest_stable" }
+        : { type: "run", runId: forkRunId },
+      ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
+      ...(options.title === undefined ? {} : { title: options.title }),
+      createdBy: options.creationSource === "mcp" ? "agent" : "user",
+      creationSource: options.creationSource ?? "web",
     });
     return { sourceThreadId, forkRunId, forkThreadId };
   });
@@ -455,6 +467,64 @@ describe("ThreadTitleRegenerationService", () => {
             key,
           );
         }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "web side chat",
+      title: "Side chat",
+      creationSource: "web",
+      sideChat: true,
+      latestStable: true,
+      generates: true,
+    },
+    {
+      name: "mobile side chat",
+      title: "Discussion annexe",
+      creationSource: "mobile",
+      sideChat: true,
+      latestStable: true,
+      generates: true,
+    },
+    {
+      name: "web rewind",
+      title: "Earlier parent title fork",
+      creationSource: "web",
+      generates: true,
+    },
+    {
+      name: "mobile regular fork",
+      title: "Seed title fork",
+      creationSource: "mobile",
+      generates: true,
+    },
+    { name: "named MCP fork", title: "Seed title fork", creationSource: "mcp", generates: false },
+    {
+      name: "named web fork",
+      title: "Storage migration notes",
+      creationSource: "web",
+      generates: false,
+    },
+  ] as const)("handles first-message title generation for a $name", (testCase) =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { forkThreadId } = yield* forkSeededSource("thread:title:fork-placeholder", testCase);
+        const command = "command:title:fork-placeholder:message";
+        const titleSeed = "Try SQLite instead";
+        yield* dispatchUserMessage({ command, threadId: forkThreadId, text: titleSeed, titleSeed });
+
+        const effects = yield* outbox.listByCommandId(CommandId.make(command));
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.equal(fork.thread.title, testCase.generates ? titleSeed : testCase.title);
+        assert.equal(
+          effects.some((effect) => effect.request.type === "thread-title.generate"),
+          testCase.generates,
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -1023,8 +1093,7 @@ describe("ThreadTitleRegenerationService", () => {
         const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
         const { sourceThreadId, forkRunId, forkThreadId } = yield* forkSeededSource(
           "thread:title:rollback",
-          false,
-          false,
+          { rollbackPriorRun: false },
         );
         yield* TestClock.adjust(1);
         const source = yield* threads.getThreadRecords(sourceThreadId, ["runs"]);
@@ -1129,10 +1198,9 @@ describe("ThreadTitleRegenerationService", () => {
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const { forkThreadId: sideChatId } = yield* forkSeededSource(
-          "thread:title:side-ancestor",
-          true,
-        );
+        const { forkThreadId: sideChatId } = yield* forkSeededSource("thread:title:side-ancestor", {
+          sideChat: true,
+        });
         const runId = RunId.make("side:run");
         yield* recordRun({
           threadId: sideChatId,

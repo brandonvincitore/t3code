@@ -6430,6 +6430,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
+    // Existing clients put generated labels in title. Mobile localizes the side-chat label,
+    // and the visible title used for a run fork can differ from the ancestor's title.
+    const appPlaceholder =
+      (command.sideChat === true &&
+        command.sourcePoint.type === "latest_stable" &&
+        (command.creationSource === "mobile" ||
+          (command.creationSource === "web" && command.title === "Side chat"))) ||
+      (command.sideChat !== true &&
+        (command.creationSource === "web" || command.creationSource === "mobile") &&
+        command.sourcePoint.type === "run" &&
+        command.title?.endsWith(" fork") === true);
     const { targetThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
@@ -6445,7 +6456,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : contextSourcePointForRun(sourceProjection, sourceRun),
         transferId,
         targetThreadId: command.targetThreadId,
-        ...(command.title === undefined ? {} : { title: command.title }),
+        ...(command.title === undefined
+          ? {}
+          : { title: command.title, titleRenamed: !appPlaceholder }),
         ...(command.sideChat ? { sideChat: true } : {}),
         createdBy: command.createdBy,
         creationSource: command.creationSource,

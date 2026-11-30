@@ -59,6 +59,7 @@ export interface ThreadForkServiceV2Shape {
     readonly transferId: ContextTransferId;
     readonly targetThreadId: ThreadId;
     readonly title?: string;
+    readonly titleRenamed?: boolean;
     readonly sideChat?: boolean;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
@@ -106,6 +107,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         ...inherited
       } = input.sourceProjection.thread;
+      const titleRenamed = input.titleRenamed ?? input.title !== undefined;
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         // PR context follows the conversation; watching remains the source thread's responsibility.
@@ -116,10 +118,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        titleManuallySet: input.title !== undefined,
+        titleManuallySet: titleRenamed,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
-        titleRenamed: input.title !== undefined,
+        titleRenamed,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
