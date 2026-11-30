@@ -23,6 +23,8 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { kiroProcessEnvironment } from "./acpSupport.ts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -80,9 +82,9 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv, Path.Path> 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const crypto = yield* SecureRandom.SecureRandom;
     const path = yield* Path.Path;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnv = kiroProcessEnvironment(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
+      (yield* McpProviderSessions.McpProviderSessions).builtInEnabled,
     );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
@@ -199,6 +201,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv, Path.Path> 
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
     const orchestrationAdapter = yield* makeKiroAdapterV2Driver(
+      processEnv,
       snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
       skills,
       configurations,

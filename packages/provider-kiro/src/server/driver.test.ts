@@ -20,6 +20,7 @@ import { KiroSettings } from "../settings.ts";
 import {
   buildKiroAcpSpawnInput,
   kiroContentCollectionConfig,
+  kiroProcessEnvironment,
   kiroSessionMeta,
   kiroWorkflowSessionMeta,
   validateKiroRuntimePolicy,
@@ -30,6 +31,23 @@ import { kiroAuthFromWhoami } from "./status.ts";
 const decodeSettings = Schema.decodeUnknownSync(KiroSettings);
 
 describe("KiroDriver", () => {
+  it("removes inherited T3 bridge and Pi credentials from the Kiro process environment", () => {
+    const environment = {
+      KIRO_HOME: "/kiro",
+      APPROVED_TOKEN: "keep",
+      t3_acp_mcp_authorization: "old",
+      T3_ACP_MCP_CALL: "old",
+      T3_MCP_BEARER_TOKEN: "old",
+      T3_MCP_URL: "old",
+      T3_PI_MCP_EXTENSION_PATH: "old",
+    };
+    assert.deepEqual(kiroProcessEnvironment(environment, false), {
+      KIRO_HOME: "/kiro",
+      APPROVED_TOKEN: "keep",
+    });
+    assert.strictEqual(kiroProcessEnvironment(environment, true), environment);
+  });
+
   it("launches the V3 ACP engine with CLI-owned auth from the configured binary", () => {
     assert.deepEqual(buildKiroAcpSpawnInput(decodeSettings({}), "/work"), {
       command: "kiro-cli",

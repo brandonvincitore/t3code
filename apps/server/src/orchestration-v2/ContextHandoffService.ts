@@ -271,6 +271,19 @@ function makeForkDeltaSummary(input: {
   ].join("\n");
 }
 
+const sideChatReadInstruction = (parentThreadId: ThreadId) =>
+  `Use t3_thread_read on thread ${parentThreadId} to see the main thread's live state.`;
+
+export function sideChatContextForProvider(
+  summary: string,
+  parentThreadId: ThreadId | null,
+  t3McpAvailable: boolean,
+): string {
+  if (t3McpAvailable || parentThreadId === null) return summary;
+  const suffix = "\n\n" + sideChatReadInstruction(parentThreadId);
+  return summary.endsWith(suffix) ? summary.slice(0, -suffix.length) : summary;
+}
+
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
 /** Oldest first; raw parent items are summarized only until the context cap is reached. */
@@ -282,7 +295,7 @@ export function makeSideChatContext(input: {
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const footer = sideChatReadInstruction(input.parentThreadId);
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.

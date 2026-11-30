@@ -221,6 +221,17 @@ it.effect("caps the side chat context block without summarizing discarded parent
       createdAt: DateTime.makeUnsafe(0),
     });
     const context = handoff.summaryText;
+    const managed = ContextHandoffService.sideChatContextForProvider(
+      context,
+      parentThreadId,
+      false,
+    );
+    assert.notInclude(managed, "t3_thread_read");
+    assert.include(managed, "- Assistant: item-59 ");
+    assert.equal(
+      ContextHandoffService.sideChatContextForProvider(context, parentThreadId, true),
+      context,
+    );
     assert.isBelow(summarizedItems, parentItems.length);
 
     assert.include(context, "- Earlier items truncated.");

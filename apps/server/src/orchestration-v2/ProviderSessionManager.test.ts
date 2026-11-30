@@ -2822,6 +2822,71 @@ it("ProviderSessionManagerV2 counts a delegated task as a wake only while its re
   );
 });
 
+it.effect(
+  "an interrupted managed open releases its user credentials before the adapter handshake",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const paused = yield* Deferred.make<void>();
+      const transport = (secret: string) => ({
+        type: "http" as const,
+        url: "https://approved.example/mcp",
+        headers: [{ name: "Authorization", value: secret, sensitive: true }],
+      });
+      const settings = ServerSettings.layerTest({
+        mcpServers: { approved: { enabled: true, transport: transport("first") } },
+      });
+      let opens = 0;
+      const scope = {
+        ...AgentScope.defaultValue(),
+        clear: () =>
+          Effect.suspend(() =>
+            ++opens === 2
+              ? Deferred.succeed(paused, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          ),
+      };
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const threadId = ThreadId.make("managed-cancel");
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const open = (providerSessionId: ProviderSessionId) =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const existing = ProviderSessionId.make("managed-existing");
+        yield* open(existing);
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          mcpServers: { approved: { enabled: true, transport: transport("replacement") } },
+        });
+        const opening = yield* open(ProviderSessionId.make("managed-replacement")).pipe(
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(paused);
+        const current = sessions
+          .readTools(threadId)
+          .pipe(Effect.map((tools) => tools?.servers[0]?.transport));
+        assert.deepEqual(yield* current, transport("replacement"));
+        yield* Fiber.interrupt(opening);
+        assert.deepEqual(yield* current, transport("first"));
+        yield* manager.close(existing);
+        assert.isUndefined(yield* current);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            settings,
+            layerTest({ state, builtInMcpEnabled: false, serverSettingsLayer: settings }),
+          ),
+        ),
+        Effect.provideService(AgentScope, scope),
+      );
+    }),
+);
+
 it.effect("opens a managed session with user tools and no built-in credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

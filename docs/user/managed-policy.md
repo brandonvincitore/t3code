@@ -114,7 +114,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Other capabilities
 
-- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and separately configured ACP servers remain available. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
+- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and independently configured MCP servers remain available. T3 operations that use a linked environment’s MCP connection, including cross-environment thread reads and pairing through a saved peer link, are unavailable while the policy applies. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
 - `scheduledTasks: false` stops timer, manual and webhook runs of scheduled tasks. Existing tasks can still be disabled, edited or deleted.
 - `snapShot: false` turns off desktop SnapShots. Removing the limit restores the user’s saved preference.
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.

@@ -3690,7 +3690,17 @@ export const layerWithOptions = (
                 ),
               );
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
-              const sessionScope = yield* Scope.fork(sessionScopes);
+              let published = false;
+              const sessionScope = yield* Effect.acquireRelease(
+                Scope.fork(sessionScopes),
+                (scope) =>
+                  published
+                    ? Effect.void
+                    : closeScopeWithin(scope, {
+                        providerSessionId: input.providerSessionId,
+                        reason: "open_failed",
+                      }),
+              );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3733,19 +3743,12 @@ export const layerWithOptions = (
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                   Effect.onError(() =>
                     dropReservation.pipe(
                       Effect.andThen(
                         prepared.issued
                           ? clearMcpSession(input.threadId, mcpCredentialId)
                           : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
                       ),
                     ),
                   ),
@@ -3803,6 +3806,7 @@ export const layerWithOptions = (
               yield* Ref.update(sessions, (current) => {
                 const updated = new Map(current);
                 updated.set(key, entry);
+                published = true;
                 latestOpenGeneration.set(key, entry.openGeneration);
                 return updated;
               });
@@ -3836,7 +3840,7 @@ export const layerWithOptions = (
               yield* startEventPump(entry, sessionClosed);
               yield* scheduleIdleRelease(input.providerSessionId);
               return exposedRuntime;
-            }),
+            }).pipe(Effect.scoped),
           ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(

@@ -3412,88 +3412,95 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
-    Effect.gen(function* () {
-      const scenario = "user-mcp-servers";
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-codex-user-tools"),
-        threadId: ThreadId.make(`thread-${scenario}`),
-        providerSessionId: `provider-session-${scenario}`,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer secret-codex-token",
-        browserToolsAvailable: true,
-        tools: {
-          servers: [
-            {
-              name: "linear",
-              transport: {
-                type: "http",
-                url: "https://mcp.linear.app/mcp",
-                headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+  it.effect.each([true, false])(
+    "adds the user's MCP servers and skill switches with built-in MCP %s",
+    (enabled) =>
+      Effect.gen(function* () {
+        const scenario = "user-mcp-servers";
+        const configForSession = {
+          environmentId: EnvironmentId.make("environment-codex-user-tools"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              {
+                name: "linear",
+                transport: {
+                  type: "http",
+                  url: "https://mcp.linear.app/mcp",
+                  headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+                },
               },
-            },
-          ],
-          disabledSkills: ["grill-me"],
-          fingerprint: "a",
-        },
-      });
-      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
-      yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario,
-          // The thread's skill switches are owned config, which replay checks.
-          entries: codexReplayPreamble({
-            nativeThreadId: "user-mcp-thread",
-            nativeTurnId: "unused",
-            prompt: "unused",
-          })
-            .slice(0, 5)
-            .map((entry) =>
-              entry.type === "expect_outbound" && entry.label === "thread/start"
-                ? {
-                    ...entry,
-                    frame: {
-                      id: 2,
-                      method: "thread/start",
-                      params: {
-                        config: {
-                          ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-                          skills: { config: [{ name: "grill-me", enabled: false }] },
+            ],
+            disabledSkills: ["grill-me"],
+            fingerprint: "a",
+          },
+        } as const;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        if (enabled) yield* sessions.set(configForSession);
+        else yield* sessions.setTools(configForSession.threadId, configForSession.tools);
+        const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            // The thread's skill switches are owned config, which replay checks.
+            entries: codexReplayPreamble({
+              nativeThreadId: "user-mcp-thread",
+              nativeTurnId: "unused",
+              prompt: "unused",
+            })
+              .slice(0, 5)
+              .map((entry) =>
+                entry.type === "expect_outbound" && entry.label === "thread/start"
+                  ? {
+                      ...entry,
+                      frame: {
+                        id: 2,
+                        method: "thread/start",
+                        params: {
+                          config: {
+                            ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                            skills: { config: [{ name: "grill-me", enabled: false }] },
+                          },
                         },
                       },
-                    },
-                  }
-                : entry,
-            ),
-        }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") {
-              requests.push(params as { readonly config: Record<string, unknown> });
-            }
+                    }
+                  : entry,
+              ),
           }),
-      );
-      const config = requests[0]?.config ?? {};
-      // One key per server, so launch-argument servers survive like with t3-code.
-      assert.deepEqual(config["mcp_servers.linear"], {
-        url: "https://mcp.linear.app/mcp",
-        http_headers: { Authorization: "Bearer lin" },
-      });
-      assert.isUndefined(config.mcp_servers);
-      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "thread/start") {
+                requests.push(params as { readonly config: Record<string, unknown> });
+              }
+            }),
+        );
+        const config = requests[0]?.config ?? {};
+        // One key per server, so launch-argument servers survive like with t3-code.
+        assert.deepEqual(config["mcp_servers.linear"], {
+          url: "https://mcp.linear.app/mcp",
+          http_headers: { Authorization: "Bearer lin" },
+        });
+        assert.equal(config["mcp_servers.t3-code"] !== undefined, enabled);
+        assert.equal(config["mcp_servers.t3-code-direct"] !== undefined, enabled);
+        assert.isUndefined(config.mcp_servers);
+        assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layerWithBuiltIn(enabled),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   // regression: #15839 launch-arg MCP servers survive the thread's t3-code server

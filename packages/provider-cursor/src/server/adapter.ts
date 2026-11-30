@@ -220,11 +220,10 @@ const T3_MCP_SERVER = "t3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
+  tools = session?.tools,
 ): Record<string, McpServerConfig> | undefined {
-  if (session === undefined) {
-    return undefined;
-  }
-  const servers = session.tools?.servers ?? [];
+  const servers = tools?.servers ?? [];
+  if (session === undefined && servers.length === 0) return undefined;
   return {
     ...Object.fromEntries(
       servers.map((server): [string, McpServerConfig] => [
@@ -243,13 +242,17 @@ export function cursorMcpServers(
             },
       ]),
     ),
-    [T3_MCP_SERVER]: {
-      type: "http",
-      url: session.endpoint,
-      headers: {
-        Authorization: session.authorizationHeader,
-      },
-    },
+    ...(session === undefined
+      ? {}
+      : {
+          [T3_MCP_SERVER]: {
+            type: "http" as const,
+            url: session.endpoint,
+            headers: {
+              Authorization: session.authorizationHeader,
+            },
+          },
+        }),
   };
 }
 
@@ -2994,7 +2997,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
-            hasT3Mcp: mcpServers !== undefined,
+            hasT3Mcp: mcpServers?.[T3_MCP_SERVER] !== undefined,
             hasDeviceTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
@@ -3041,7 +3044,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
           }
           const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+            agentFeedback:
+              mcpServers?.[T3_MCP_SERVER] === undefined
+                ? "off"
+                : (turnInput.agentFeedback ?? "off"),
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
@@ -3081,6 +3087,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               reportLaunch: true,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            const tools = mcpSession?.tools ?? (yield* mcpSessions.readTools(turnInput.threadId));
             const known = yield* Ref.get(told);
             // A conversation this process has not sent to was told on its first run.
             const delivered =
@@ -3123,11 +3130,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER)
-                ? undefined
-                : cursorMcpServers(mcpSession);
+              const mcpServers =
+                blocked.has(T3_MCP_SERVER) && mcpSession !== undefined
+                  ? undefined
+                  : cursorMcpServers(mcpSession, tools);
               const hasDeviceTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
+                mcpServers?.[T3_MCP_SERVER] !== undefined &&
+                mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3242,10 +3251,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             if (resume === undefined) {
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
-                orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
+                orchestration:
+                  !compacted &&
+                  (delivered.orchestration || mcpServers?.[T3_MCP_SERVER] !== undefined),
                 device: !compacted && hasDeviceTools,
                 backgroundWait:
-                  !compacted && (delivered.backgroundWait || mcpServers !== undefined),
+                  !compacted &&
+                  (delivered.backgroundWait || mcpServers?.[T3_MCP_SERVER] !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
               });
             }

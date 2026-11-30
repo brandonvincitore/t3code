@@ -2626,7 +2626,11 @@ export const layer: Layer.Layer<
           const sideChatContext =
             sideChatHandoff === undefined || compact || slashCommand
               ? ""
-              : sideChatHandoff.summaryText;
+              : ContextHandoffService.sideChatContextForProvider(
+                  sideChatHandoff.summaryText,
+                  projection.thread.lineage.parentThreadId,
+                  t3McpAvailable,
+                );
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>

@@ -118,6 +118,25 @@ export function kiroContentCollectionConfig(
   return choices.includes(value) ? [{ id: "contentCollection", value }] : [];
 }
 
+// A T3 server launched inside another agent's shell can inherit credentials for a different host.
+export function kiroProcessEnvironment(
+  environment: NodeJS.ProcessEnv,
+  builtInMcpEnabled: boolean,
+): NodeJS.ProcessEnv {
+  if (builtInMcpEnabled) return environment;
+  return Object.fromEntries(
+    Object.entries(environment).filter(([name]) => {
+      const key = name.toUpperCase();
+      return (
+        !key.startsWith("T3_ACP_MCP_") &&
+        key !== "T3_MCP_URL" &&
+        key !== "T3_MCP_BEARER_TOKEN" &&
+        key !== "T3_PI_MCP_EXTENSION_PATH"
+      );
+    }),
+  );
+}
+
 export function buildKiroAcpSpawnInput(
   settings: KiroAcpRuntimeSettings | null | undefined,
   cwd: string,

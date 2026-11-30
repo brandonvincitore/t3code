@@ -3,7 +3,6 @@ import { ProviderSessionAccessError } from "@t3tools/provider-core/server/errors
 import { ProviderThreadId, type OrchestrationV2ProviderThread } from "@t3tools/contracts";
 import { makeKiroNativeHistory } from "./nativeHistory.ts";
 import type * as Digest from "effect/crypto/Digest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   type ModelSelection,
@@ -43,8 +42,7 @@ import {
 } from "@t3tools/provider-core/server/adapterDriver";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -986,20 +984,8 @@ function makeKiroAcpAdapterFlavor(
 }
 
 export const makeKiroAdapterV2 = Effect.fn("makeKiroAdapterV2")(function* (
-  input: KiroAdapterV2Options,
+  options: KiroAdapterV2Options,
 ) {
-  const sessions = yield* McpProviderSessions.McpProviderSessions;
-  // A server started from another agent's shell can inherit that thread's bridge credentials.
-  const options = sessions.builtInEnabled
-    ? input
-    : {
-        ...input,
-        environment: Object.fromEntries(
-          Object.entries(input.environment).filter(
-            ([name]) => !name.toUpperCase().startsWith("T3_ACP_MCP_"),
-          ),
-        ),
-      };
   const secretStorage = yield* makeKiroSecretStorage(options.environment, options.instanceId);
   const host = yield* ProviderHost.ProviderHost;
   const history = yield* makeKiroNativeHistory(options.environment, {
@@ -1391,6 +1377,7 @@ export type KiroAdapterV2DriverEnv =
 
 /** `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot. */
 export const makeKiroAdapterV2Driver = (
+  environment: NodeJS.ProcessEnv,
   defaultModel: Effect.Effect<string>,
   skills: KiroSkills,
   configurations?: KiroConfigurations,
@@ -1401,7 +1388,6 @@ export const makeKiroAdapterV2Driver = (
   defaultConfig: (): KiroSettings => DEFAULT_KIRO_SETTINGS,
   create: Effect.fn("KiroAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
-      const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -1409,7 +1395,7 @@ export const makeKiroAdapterV2Driver = (
       return yield* makeKiroAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment,
         selfInvocation,
         continuationRequests,
         defaultModel,

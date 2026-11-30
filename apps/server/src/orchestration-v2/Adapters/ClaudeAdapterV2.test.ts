@@ -866,6 +866,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
     });
 
+    const managed = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: undefined,
+      tools: mcpSession.tools,
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(Object.keys(managed.mcpServers ?? {}), ["supabase"]);
+    assert.deepEqual(managed.sdkSettings, overrides.sdkSettings);
+    assert.isUndefined(managed.allowedTools);
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
     const clearedKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
       queryPolicy,
