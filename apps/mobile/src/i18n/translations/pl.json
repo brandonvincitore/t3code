@@ -5870,31 +5870,31 @@
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
-  "fcef2c112c4388f0": "{organization}'s policy does not allow scheduled tasks.",
-  "326946edec570a63": "Synced {count} new items since the verified T3 turn. Earlier history was not reimported.",
-  "4b7ca5c30b1c9296": "Native snapshot synced ({count} new items).",
+  "fcef2c112c4388f0": "Zasady {organization} nie zezwalają na zaplanowane zadania.",
+  "326946edec570a63": "Zsynchronizowano nowe wpisy ({count}) dodane od zweryfikowanej tury T3. Pominięto wcześniejszą historię.",
+  "4b7ca5c30b1c9296": "Zsynchronizowano migawkę natywnej historii. Nowe wpisy: {count}.",
   "0ee0d752a33e2977": "Historia Kiro zawiera aktualizacje. Wybierz „Synchronizuj z Kiro”, aby skopiować je do tego wątku.",
-  "b05d80a5a4e7c743": "Kiro's session lease is present or uncertain. Release or clear it in Kiro, then retry. T3 has not changed the lease.",
-  "b7cd96a9dffc2bad": "The thread or native history is busy. Wait for it to finish, then retry.",
-  "b2012daf0330a587": "This older thread has no verified native history boundary. Continue using Kiro, or start a new T3 conversation with selected context; the existing history has been kept.",
-  "cc8404ddbadde1d6": "Native history changed or cannot be read safely. The existing thread has been kept. Continue in Kiro or start a new T3 conversation with selected context.",
-  "99911f6ba7644220": "Safe native history sync is unavailable for this provider, server platform or history format.",
-  "daac636c5d8f60f0": "Native history is unavailable in this environment. Check the provider and project, then retry.",
-  "77038be2765b66f6": "Kiro could not complete this memory operation. Check that memory is enabled and your account has access. Refresh before trying again.",
-  "26773a6aadd0248b": "Loading Kiro memory…",
-  "b74762ff89b93ff8": "Refreshing Kiro memory…",
-  "dcb79081ac4b3d5b": "Searching Kiro memory…",
-  "5b53930889feac82": "Loading more memories…",
-  "c6daef22fc593848": "Reading memory…",
-  "a37b5388025ccaae": "Use a title of letters, digits, and hyphens (up to 64 characters), a summary up to 250 characters, content up to 20,000 characters, and a valid Kiro scope.",
-  "364d5a44217e3857": "Saving memory…",
-  "3af96da0481b931a": "Memory saved in Kiro.",
-  "0c87a79433d417c7": "Memory was saved, but the list could not refresh. Refresh to see it.",
-  "9ea0ecb77a2e294e": "Deleting memory…",
-  "71af50cdf9bdc893": "Memory deleted from Kiro.",
-  "07e61442f1e4725b": "Memory was deleted, but the list could not refresh. Refresh to update it.",
-  "25bdc099456f4909": "Requesting Kiro memory sync…",
-  "610d0ab6a86492d3": "Kiro memory sync requested. Refresh to see its current state.",
+  "b05d80a5a4e7c743": "Blokada sesji Kiro jest aktywna lub nie można ustalić jej stanu. Zwolnij lub usuń blokadę w Kiro i spróbuj ponownie. T3 nie zmieniło blokady.",
+  "b7cd96a9dffc2bad": "Trwa operacja na wątku lub natywnej historii. Poczekaj, aż się zakończy, i spróbuj ponownie.",
+  "b2012daf0330a587": "W tym starszym wątku nie udało się zweryfikować punktu odniesienia w natywnej historii. Kontynuuj w Kiro lub rozpocznij nową rozmowę w T3 z wybranym kontekstem. Zachowano dotychczasową historię.",
+  "cc8404ddbadde1d6": "Natywna historia uległa zmianie lub nie można jej bezpiecznie odczytać. Zachowano dotychczasowy wątek. Kontynuuj w Kiro albo rozpocznij nową rozmowę w T3 z wybranym kontekstem.",
+  "99911f6ba7644220": "Bezpieczna synchronizacja natywnej historii jest niedostępna dla tego dostawcy, platformy serwera lub formatu historii.",
+  "daac636c5d8f60f0": "Natywna historia jest niedostępna w tym środowisku. Sprawdź dostawcę i projekt, a potem spróbuj ponownie.",
+  "77038be2765b66f6": "Kiro nie mogło wykonać tej operacji. Sprawdź, czy pamięć jest włączona i czy Twoje konto ma do niej dostęp. Odśwież widok przed ponowną próbą.",
+  "26773a6aadd0248b": "Wczytywanie pamięci Kiro…",
+  "b74762ff89b93ff8": "Odświeżanie pamięci Kiro…",
+  "dcb79081ac4b3d5b": "Przeszukiwanie pamięci Kiro…",
+  "5b53930889feac82": "Wczytywanie kolejnych wpisów pamięci…",
+  "c6daef22fc593848": "Odczytywanie wpisu pamięci…",
+  "a37b5388025ccaae": "Tytuł może zawierać maksymalnie 64 znaki (litery, cyfry i łączniki), podsumowanie do 250 znaków, a treść do 20 000 znaków. Podaj prawidłowy zakres Kiro.",
+  "364d5a44217e3857": "Zapisywanie wpisu pamięci…",
+  "3af96da0481b931a": "Zapisano wpis w pamięci Kiro.",
+  "0c87a79433d417c7": "Zapisano wpis pamięci, ale nie udało się odświeżyć listy. Odśwież ją, aby zobaczyć wpis.",
+  "9ea0ecb77a2e294e": "Usuwanie wpisu pamięci…",
+  "71af50cdf9bdc893": "Usunięto wpis z pamięci Kiro.",
+  "07e61442f1e4725b": "Usunięto wpis pamięci, ale nie udało się odświeżyć listy. Odśwież ją, aby zobaczyć zmianę.",
+  "25bdc099456f4909": "Zlecanie synchronizacji pamięci Kiro…",
+  "610d0ab6a86492d3": "Zlecono synchronizację pamięci Kiro. Odśwież widok, aby sprawdzić jej stan.",
   "53b6a1bb66a65417": "Oczekuje: {count}",
   "5e729fc4c34f2821": "W kolejce: {count}",
   "43aeffb7e3aa5337": "{count, plural, one {{count} krok} few {{count} kroki} many {{count} kroków} other {{count} kroku}}",
@@ -5902,31 +5902,31 @@
   "561112eb900de6b5": "{count, plural, one {{amount} kredyt} few {{amount} kredyty} many {{amount} kredytów} other {{amount} kredytu}}",
   "099ce794ea7bc313": "Dane o kredytach są niedostępne",
   "2e9a8b8001617a94": "Zarejestrowano: {amount}",
-  "b86d1fc542760652": "Add memory",
-  "1475159f07e9bfa3": "Search Kiro memory",
-  "2143d1fe74c6c59e": "Filter Kiro memory scope",
+  "b86d1fc542760652": "Dodaj wpis pamięci",
+  "1475159f07e9bfa3": "Przeszukaj pamięć Kiro",
+  "2143d1fe74c6c59e": "Filtruj wpisy pamięci Kiro według zakresu",
   "0e95566c90ff711f": "Szukaj",
   "ca78d6e5cd1bd8a3": "Synchronizuj teraz",
   "78fea3acd9f19d61": "Sprawdź",
-  "da37788b8832bb38": "Inspect / edit memory",
-  "556e7981150987d2": "Memory title",
-  "04883349c954d332": "Knowledge",
-  "48d0b8b7b6c69c57": "User preference",
-  "baac92b128c90701": "Memory scope",
-  "754df0bd7c1a6dd2": "Memory summary",
-  "f0e445f879140f87": "Memory content",
-  "1105db011b10183e": "Save memory",
+  "da37788b8832bb38": "Sprawdź lub edytuj wpis pamięci",
+  "556e7981150987d2": "Tytuł wpisu pamięci",
+  "04883349c954d332": "Wiedza",
+  "48d0b8b7b6c69c57": "Preferencja użytkownika",
+  "baac92b128c90701": "Zakres wpisu pamięci",
+  "754df0bd7c1a6dd2": "Podsumowanie wpisu pamięci",
+  "f0e445f879140f87": "Treść wpisu pamięci",
+  "1105db011b10183e": "Zapisz wpis pamięci",
   "671e94c81f356a7c": "Zamknij",
-  "ac7f3986fabb191e": "Delete…",
-  "5713b15d15fcbcfe": "Delete memory?",
-  "d615066f7da9993e": "Delete this memory from Kiro? Kiro may sync the deletion to your account.",
-  "778cce0ef96dd16a": "Delete memory",
+  "ac7f3986fabb191e": "Usuń…",
+  "5713b15d15fcbcfe": "Usunąć wpis pamięci?",
+  "d615066f7da9993e": "Usunąć ten wpis z pamięci Kiro? Kiro może zsynchronizować usunięcie z Twoim kontem.",
+  "778cce0ef96dd16a": "Usuń wpis pamięci",
   "0f53223d084db39c": "Pamięć Kiro",
-  "7c91dee6cce10726": "Memories belong to your Kiro account on this environment. Choosing a project does not hide memories from other scopes.",
+  "7c91dee6cce10726": "Wpisy pamięci są przypisane do Twojego konta Kiro w tym środowisku. Wpisy z innych zakresów pozostają widoczne po wybraniu projektu.",
   "cd3e7fe61a8e3b3c": "Szukaj",
-  "350a25afc17f1f26": "Scope filter (empty for all scopes)",
+  "350a25afc17f1f26": "Filtr zakresu (puste pole pokazuje wszystkie zakresy)",
   "506c25804469a480": [
-    "Memory sync: ",
+    "Synchronizacja pamięci: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -5941,7 +5941,7 @@
     ")"
   ],
   "f1306d81355fab36": [
-    "Memory sync: ",
+    "Synchronizacja pamięci: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -5962,7 +5962,31 @@
               "k": "_gt_value_3",
               "v": "v"
             },
-            " memories found."
+            " znaleziony wpis pamięci."
+          ]
+        },
+        "few": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " znalezione wpisy pamięci."
+          ]
+        },
+        "many": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " znalezionych wpisów pamięci."
           ]
         },
         "other": {
@@ -5974,17 +5998,17 @@
               "k": "_gt_value_3",
               "v": "v"
             },
-            " memories found."
+            " znalezionego wpisu pamięci."
           ]
         }
       },
       "t": "p"
     }
   },
-  "1c00c76295a2e4ef": "Unresolved conflict",
-  "67e3a0c4066815c8": "Title (letters, digits, and hyphens; up to 64 characters)",
+  "1c00c76295a2e4ef": "Nierozwiązany konflikt",
+  "67e3a0c4066815c8": "Tytuł (do 64 znaków: litery, cyfry i łączniki)",
   "0bc68798cf37e9a0": [
-    "Type: ",
+    "Typ: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -5992,7 +6016,7 @@
     }
   ],
   "c0abbbebfb65767e": [
-    "Scope: ",
+    "Zakres: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6004,51 +6028,51 @@
       "k": "_gt_value_2",
       "v": "v"
     },
-    ", or",
+    " lub",
     " ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
     },
-    "; separate multiple scopes with commas."
+    ". Jeśli podajesz kilka zakresów, oddziel je przecinkami."
   ],
   "c710ee112651e1dd": "Podsumowanie",
-  "b057ae16f512220b": "Content",
+  "b057ae16f512220b": "Treść",
   "5968bf00c195f99d": "Specyfikacje",
   "6a287d666dfc09c7": "Powers",
   "2f890e1e55af5ae5": "Pamięć",
-  "17f44cd586f9d381": "Sessions",
+  "17f44cd586f9d381": "Sesje",
   "724baefb1716842b": "Serwery MCP",
   "a4a5c6910dad087c": "Projekt Kiro",
-  "5814394abbe064bb": "Choose Kiro project",
-  "825601856cc74f35": "Kiro conversation",
-  "6bddff7d539284dd": "Choose Kiro conversation",
-  "e481bc9d691aafac": "Could not load Kiro sessions. Check the environment's CLI sign-in and refresh.",
-  "1101aa03a51788a2": "Could not import the Kiro session. Refresh and try again.",
-  "037cf4fbe76df35a": "Could not sync native history.",
-  "a4e3f54ca6a43218": "Could not delete the native session. Refresh and try again.",
-  "25a59c66e472534e": "Delete Kiro session?",
-  "a8a9e10e0bcadf85": "This removes its native Kiro history from this environment.",
-  "77fc821767d33547": "Kiro session",
+  "5814394abbe064bb": "Wybierz projekt Kiro",
+  "825601856cc74f35": "Rozmowa Kiro",
+  "6bddff7d539284dd": "Wybierz rozmowę Kiro",
+  "e481bc9d691aafac": "Nie udało się wczytać sesji Kiro. Sprawdź logowanie przez CLI w tym środowisku i odśwież widok.",
+  "1101aa03a51788a2": "Nie udało się zaimportować sesji Kiro. Odśwież widok i spróbuj ponownie.",
+  "037cf4fbe76df35a": "Nie udało się zsynchronizować natywnej historii.",
+  "a4e3f54ca6a43218": "Nie udało się usunąć natywnej sesji. Odśwież widok i spróbuj ponownie.",
+  "25a59c66e472534e": "Usunąć sesję Kiro?",
+  "a8a9e10e0bcadf85": "Spowoduje to usunięcie natywnej historii tej sesji Kiro z tego środowiska.",
+  "77fc821767d33547": "Sesja Kiro",
   "8a5ef4083323cf68": "Otwórz",
   "e3f8064f1e4ba82b": "Importuj",
-  "0895342b8f773e71": "Checking / syncing",
+  "0895342b8f773e71": "Sprawdzanie lub synchronizacja",
   "ce045a87c1ac2bc9": "Synchronizuj z Kiro",
   "6b02ae77feedafa4": "Obszar roboczy Kiro",
-  "5681c83b1162dade": "Add a project on this environment to manage its Kiro resources.",
-  "6def7332b1894e04": "Start a Kiro conversation in this project to inspect its MCP servers.",
-  "32d352c619a92e7a": "Native Kiro sessions",
-  "e816ada68de8bc18": "Could not save this spec file. Check workspace write access and try again.",
-  "9476599110dd07f3": "Open in Files",
+  "5681c83b1162dade": "Dodaj projekt w tym środowisku, aby zarządzać jego zasobami Kiro.",
+  "6def7332b1894e04": "Rozpocznij rozmowę Kiro w tym projekcie, aby sprawdzić jego serwery MCP.",
+  "32d352c619a92e7a": "Natywne sesje Kiro",
+  "e816ada68de8bc18": "Nie udało się zapisać tego pliku specyfikacji. Sprawdź uprawnienia do zapisu w obszarze roboczym i spróbuj ponownie.",
+  "9476599110dd07f3": "Otwórz w panelu „Pliki”",
   "cefab31eb6585094": "Edytuj",
-  "86bdf4c4e998cc01": "Edit {fileName}",
+  "86bdf4c4e998cc01": "Edytuj {fileName}",
   "3ac711c59804b6c9": "Kontynuuj w Kiro",
   "39fca77c299f8add": "Specyfikacje Kiro",
-  "16e41a231b0905b3": "Native Kiro artifacts in this project",
-  "c9d3654caa0d4784": "Could not list project files.",
+  "16e41a231b0905b3": "Pliki specyfikacji Kiro w tym projekcie",
+  "c9d3654caa0d4784": "Nie udało się wyświetlić listy plików projektu.",
   "cf752333681d7961": [
-    "Looking for ",
+    "Szukanie ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6057,49 +6081,49 @@
     "…"
   ],
   "37c0e4d8435cf209": [
-    "No spec artifacts found under ",
+    "Nie znaleziono plików specyfikacji w ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Start a Spec, Quick Spec, or Bug Fix session in Kiro to create them."
+    ". Rozpocznij w Kiro sesję Spec, Quick Spec lub Bug Fix, aby je utworzyć."
   ],
   "ac7ec3968ff9287e": [
-    "Bugfix spec · ",
+    "Specyfikacja poprawki błędu · ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " of",
+    " z",
     " ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " tasks checked"
+    " zadań oznaczonych jako ukończone"
   ],
   "3c7b7d3df9ada820": [
-    "Feature spec (including Quick Spec artifacts) ·",
+    "Specyfikacja funkcji (w tym pliki Quick Spec) ·",
     " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " of ",
+    " z ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " tasks checked"
+    " zadań oznaczonych jako ukończone"
   ],
-  "accc3882ca558d17": "This spec folder has no recognized artifacts yet.",
+  "accc3882ca558d17": "W tym folderze specyfikacji nie ma jeszcze rozpoznanych plików.",
   "a6f0726d7ccf03d1": [
-    "Reading ",
+    "Odczytywanie ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6107,48 +6131,48 @@
     },
     "…"
   ],
-  "50197bc261656857": "Could not read this spec file.",
-  "bcfa541219c693fb": "This artifact is not available in the workspace.",
-  "2bc24128621f0a0b": "Could not refresh MCP status.",
-  "aa689b6b6782f216": "Authorization needed",
+  "50197bc261656857": "Nie udało się odczytać tego pliku specyfikacji.",
+  "bcfa541219c693fb": "Ten plik jest niedostępny w obszarze roboczym.",
+  "2bc24128621f0a0b": "Nie udało się odświeżyć stanu MCP.",
+  "aa689b6b6782f216": "Wymagana autoryzacja",
   "345e5fda6084c683": "Serwery MCP Kiro",
-  "4762ea85e6883399": "Kiro has not reported MCP status for this session yet.",
-  "47b5399d3113e3d0": "Kiro reported no MCP servers in this session.",
+  "4762ea85e6883399": "Kiro nie zgłosiło jeszcze stanu MCP w tej sesji.",
+  "47b5399d3113e3d0": "Kiro nie zgłosiło żadnych serwerów MCP w tej sesji.",
   "def82b59373f01b6": [
-    "MCP sign-in must finish in a browser on the machine running Kiro. Remote callback forwarding is not supported. Open this T3 server through ",
+    "Dokończ logowanie do MCP w przeglądarce na komputerze, na którym działa Kiro. Zdalne przekazywanie wywołań zwrotnych jest niedostępne. Otwórz ten serwer T3 przez ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " on that machine and start sign-in there. CLI MCP credentials are separate from T3."
+    " na tym komputerze i rozpocznij tam logowanie. Dane logowania MCP w CLI są niezależne od T3."
   ],
-  "d58db6d0297a2ede": "MCP sign-in is unavailable in this connection. Update Kiro CLI on its server and start a new session, then retry from a local T3 browser.",
-  "6f1b1b1696d81595": "A sign-in is still finishing on the Kiro environment. Refresh to check its status.",
-  "f683a95eb4a42f8a": "Could not complete the Powers operation. Refresh and try again.",
-  "7724af3a663d6aef": "Refreshing Powers…",
+  "d58db6d0297a2ede": "Logowanie do MCP jest niedostępne w tym połączeniu. Zaktualizuj Kiro CLI na serwerze, na którym działa Kiro, i rozpocznij nową sesję. Następnie otwórz T3 w lokalnej przeglądarce i ponów próbę.",
+  "6f1b1b1696d81595": "Logowanie w środowisku Kiro jeszcze się nie zakończyło. Odśwież widok, aby sprawdzić jego stan.",
+  "f683a95eb4a42f8a": "Nie udało się wykonać operacji na rozszerzeniach Powers. Odśwież widok i spróbuj ponownie.",
+  "7724af3a663d6aef": "Odświeżanie listy Powers…",
   "2d98551f5e3365ac": "Nie podano opisu.",
-  "3073fc03fb8a1078": "Project Power",
-  "cb3484a5ca2cccd0": "Installed in this Kiro environment",
-  "118720eaef243c65": "Managed by Kiro configuration",
-  "8a78ad9494da7e06": "Removing {name}…",
-  "4175aaafb2af90fa": "Power catalog name or absolute path",
-  "f56f18110d0e9af0": "Power name or {path}",
-  "5361f737cbbd464a": "Install Power",
-  "d7ba46be8e4ad4d0": "Installing Power…",
+  "3073fc03fb8a1078": "Power projektu",
+  "cb3484a5ca2cccd0": "Zainstalowane w tym środowisku Kiro",
+  "118720eaef243c65": "Zarządzane przez konfigurację Kiro",
+  "8a78ad9494da7e06": "Usuwanie {name}…",
+  "4175aaafb2af90fa": "Nazwa rozszerzenia Power z katalogu lub ścieżka bezwzględna",
+  "f56f18110d0e9af0": "Nazwa rozszerzenia Power lub {path}",
+  "5361f737cbbd464a": "Zainstaluj rozszerzenie Power",
+  "d7ba46be8e4ad4d0": "Instalowanie rozszerzenia Power…",
   "5ed5e86286dbe996": "Kiro Powers",
-  "9d7674d66449a4f6": "Kiro has not reported installed Powers.",
-  "7d767e44daea8248": "No Powers are available in this project.",
-  "66e1d4f9ab34c480": "Catalog name or absolute path on the Kiro environment",
-  "bfd6e6c6e39d83f8": "Kiro policy manages Power installation.",
-  "67750f912789fc8c": "Powers updated. Start a new Kiro session to use the updated configuration.",
+  "9d7674d66449a4f6": "Kiro nie zgłosiło zainstalowanych rozszerzeń Powers.",
+  "7d767e44daea8248": "W tym projekcie nie ma dostępnych rozszerzeń Powers.",
+  "66e1d4f9ab34c480": "Nazwa z katalogu lub ścieżka bezwzględna w środowisku Kiro",
+  "bfd6e6c6e39d83f8": "Instalacją rozszerzeń Powers zarządzają zasady Kiro.",
+  "67750f912789fc8c": "Zaktualizowano konfigurację Powers. Rozpocznij nową sesję Kiro, aby z niej korzystać.",
   "d7e173d313430524": "Raporty Kiro o kredytach głównego agenta w tej turze są sprzeczne. Pominięto niezgłoszoną pracę i pracę agentów podrzędnych.",
   "a875e001e989fdd0": "Kredyty zgłoszone przez Kiro dla głównego agenta w tej turze. Pominięto niezgłoszoną pracę i pracę agentów podrzędnych.",
   "7e864fe87671562a": "{amount}. {description}",
   "5d83968531de1d49": "Brak kroków",
-  "7b4d68333dadeb4a": "Native approval for routine actions. Kiro: Approve for Me uses your Kiro plan; uncertain actions still ask.",
+  "7b4d68333dadeb4a": "Kiro automatycznie zatwierdza rutynowe działania w trybie „Approve for Me” w ramach Twojego planu Kiro. W razie wątpliwości nadal prosi o zgodę.",
   "69b7d628fb45cda4": "Pokaż pełny plan",
   "b6e3ef5b576de8f7": "Kredyty",
   "8378f1586eac80ba": "Rozliczane w kredytach · brak danych o tokenach",
-  "c4b268c6c8fe2912": "Kiro credits are shown in the totals. Token and dollar charts are unavailable."
+  "c4b268c6c8fe2912": "Sumy uwzględniają kredyty Kiro. Wykresy tokenów i kosztów w dolarach są niedostępne."
 }
