@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
+  handoffByteCap,
   handoffCoverage,
   historicalMessage,
   renderHistory,
@@ -25,7 +26,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
+import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -148,27 +149,40 @@ export function visibleConversationItems(
 
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
-/** Visible provider context through the fork point. */
+/** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
+    fork: OrchestrationV2AppThread,
   ) {
-    const runs = source.runs.filter((run) => run.ordinal <= throughRun.ordinal);
+    const inheritedRunIds = fork.lineage.sideChat
+      ? null
+      : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const throughRuns = source.runs
+      .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
+      .map((run) =>
+        run.status === "rolled_back" && inheritedRunIds !== null
+          ? {
+              ...run,
+              status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
+            }
+          : run,
+      );
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
       turnItemRunIds: [
-        ...runs.map((run) => run.id),
+        ...throughRuns.map((run) => run.id),
         ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
       ],
     });
-    const boundary = contextBoundaryOrdinal({ runs, turnItems });
-    const items = visibleConversationItems(source, turnItems);
-    if (boundary === 0) return { items, inheritsAncestors: true };
-    const keptRuns = new Set(runs.filter((run) => run.ordinal >= boundary).map((run) => run.id));
+    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
     return {
-      items: items.filter((item) => item.runId !== null && keptRuns.has(item.runId)),
-      inheritsAncestors: false,
+      items: visibleConversationItems(
+        { runs: throughRuns, attempts: source.attempts },
+        bounded.turnItems,
+      ),
+      cleared: bounded.boundary > 0,
     };
   },
 );
@@ -177,7 +191,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
   thread: OrchestrationV2AppThread,
 ) {
   const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
@@ -195,9 +209,9 @@ export const readInheritedHandoffItems = Effect.fn(
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
     const forkRun = source?.runs.find((run) => run.id === runId);
     if (source === null || forkRun === undefined) break;
-    const segment = yield* readOwnHistoryItems(projectionStore, source, forkRun);
-    segments.unshift(segment.items);
-    if (!segment.inheritsAncestors) break;
+    const own = yield* readOwnHistoryItems(projectionStore, source, forkRun, current);
+    segments.unshift(own.items);
+    if (own.cleared) break;
     current = source.thread;
   }
   return segments.flat();
@@ -207,14 +221,14 @@ export const readInheritedHandoffItems = Effect.fn(
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal">,
+  fork: OrchestrationV2AppThread,
 ) {
-  const own = yield* readOwnHistoryItems(projectionStore, source, throughRun);
-  return own.inheritsAncestors
-    ? [...(yield* readInheritedHandoffItems(projectionStore, source.thread)), ...own.items]
-    : own.items;
+  const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
+  if (own.cleared) return own.items;
+  return [...(yield* readInheritedHandoffItems(projectionStore, source.thread)), ...own.items];
 });
 
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
@@ -309,7 +323,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
     }
   });
   const header =
-    "Imported conversation history from the previous T3 Code orchestrator. Use it as context; do not repeat it unless the user asks.";
+    "Imported conversation history from before this thread ran here. Use it as context; do not repeat it unless the user asks.";
   const maxChars = 32_000;
   const selected: Array<string> = [];
   let remaining = maxChars - header.length - 2;
@@ -361,8 +375,8 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const tokenCap = yield* handoffTokenCapConfig.pipe(
-      Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
+    const historyBudget = handoffByteCap(
+      yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
@@ -399,7 +413,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             return message === null ? [] : [message];
           }),
           coverage,
-          budget: tokenCap,
+          budget: historyBudget,
         });
         return {
           id: handoffId,
@@ -469,7 +483,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             return message === null ? [] : [message];
           }),
           coverage,
-          budget: tokenCap,
+          budget: historyBudget,
         });
         return {
           id: handoffId,
@@ -552,7 +566,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               ];
         }),
         coverage,
-        budget: tokenCap,
+        budget: historyBudget,
       });
       return {
         id: handoffId,

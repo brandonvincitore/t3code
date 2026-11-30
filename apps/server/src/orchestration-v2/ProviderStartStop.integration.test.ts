@@ -13,6 +13,7 @@ import {
   ThreadId,
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
@@ -439,7 +440,10 @@ it.effect.each([
           ProviderAdapterRegistry.layerFromAdapters([adapter]),
           { runEffectWorker: false, databaseLayer },
         ),
-        ProjectionStore.layer.pipe(Layer.provide(databaseLayer)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(databaseLayer),
+        ),
         EffectOutbox.layer.pipe(Layer.provide(databaseLayer)),
         CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer)),
         ServerSettings.layerTest(),
@@ -933,13 +937,13 @@ it.effect.each([
           yield* Deferred.succeed(accept, undefined);
           yield* Deferred.succeed(releaseStart, undefined);
           yield* Deferred.succeed(releaseIdentity, undefined);
-          const nextWaiting = yield* orchestrator.streamDomainEvents.pipe(
+          const nextCompleted = yield* orchestrator.streamDomainEvents.pipe(
             Stream.filter(
               (event) =>
                 event.type === "run.updated" &&
                 event.threadId === threadId &&
                 event.payload.ordinal === 2 &&
-                event.payload.status === "waiting",
+                event.payload.status === "completed",
             ),
             Stream.take(1),
             Stream.runDrain,
@@ -983,7 +987,7 @@ it.effect.each([
             failure: null,
             threadDisposition: "reusable",
           });
-          yield* Fiber.join(nextWaiting);
+          yield* Fiber.join(nextCompleted);
           yield* worker.drain();
           assert.equal(starts, handoff ? 1 : 2);
           if (handoff)
@@ -998,12 +1002,12 @@ it.effect.each([
           assert.isDefined(sibling);
           yield* Deferred.await(nativeSourceClosed);
           const siblingRun = (yield* orchestrator.getThreadProjection(siblingId)).runs[0]!;
-          const siblingWaiting = yield* orchestrator.streamDomainEvents.pipe(
+          const siblingCompleted = yield* orchestrator.streamDomainEvents.pipe(
             Stream.filter(
               (event) =>
                 event.type === "run.updated" &&
                 event.payload.id === siblingRun.id &&
-                event.payload.status === "waiting",
+                event.payload.status === "completed",
             ),
             Stream.take(1),
             Stream.runDrain,
@@ -1021,7 +1025,7 @@ it.effect.each([
             failure: null,
             threadDisposition: "reusable",
           });
-          yield* Fiber.join(siblingWaiting);
+          yield* Fiber.join(siblingCompleted);
           yield* worker.drain();
           assert.equal(
             (yield* orchestrator.getThreadProjection(siblingId)).runs[0]?.status,
@@ -1220,7 +1224,7 @@ it.effect.each([
               (event) =>
                 event.type === "run.updated" &&
                 event.payload.id === b.id &&
-                event.payload.status === "waiting",
+                event.payload.status === "completed",
             ),
             Stream.take(1),
             Stream.runDrain,

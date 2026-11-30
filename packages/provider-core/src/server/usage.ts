@@ -28,6 +28,8 @@ export interface UsageRecord {
   /** Native credit evidence cannot be reconciled, leaving the amount unavailable. */
   readonly creditsConflict?: true;
   readonly speed: UsageSpeed;
+  /** Number of underlying model requests summed into a turn summary when > 1. */
+  readonly modelCalls?: number;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }
@@ -68,8 +70,8 @@ export interface TranscriptUsageFormat<State> {
   readonly usageMarkers: readonly [string, ...string[]];
   parseLine(line: string, state: State): readonly UsageRecord[];
   parseProjected(projected: unknown, state: State): readonly UsageRecord[];
-  /** Cumulative malformed or inconsistent usage records, including skipped records. */
-  readMalformedRecords?(state: State): number;
+  /** Timestamps of malformed or inconsistent usage records, including skipped records. */
+  readMalformedRecords?(state: State): readonly number[];
   /**
    * Present for formats whose records depend on earlier lines. The state at a
    * resume point is persisted in the scan cache through `schema`, so a grown

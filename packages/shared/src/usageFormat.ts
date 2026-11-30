@@ -8,6 +8,8 @@ import {
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
+import { sourceIdentity } from "./usageMerge.ts";
+
 const NUMBER_FORMAT_OPTIONS = {
   currency: {
     style: "currency",
@@ -49,6 +51,7 @@ export function usageSourceMessages(
   sources: readonly UsageSource[],
   malformedWarning: (count: number) => string = formatMalformedUsageWarning,
 ): readonly string[] {
+  const sourceKey = sourceIdentity(sources.map((source) => source.fingerprint));
   const messages = new Set<string>();
   const malformedBySource = new Map<string, number>();
   for (const source of sources) {
@@ -62,8 +65,7 @@ export function usageSourceMessages(
     }
     let message = source.message;
     if (source.malformedRecords > 0) {
-      const { hostId, provider, resolvedHomePath, volumeId } = source.fingerprint;
-      const key = JSON.stringify([hostId, provider, resolvedHomePath, volumeId]);
+      const key = sourceKey(source.fingerprint);
       malformedBySource.set(
         key,
         Math.max(malformedBySource.get(key) ?? 0, source.malformedRecords),
@@ -162,6 +164,9 @@ export function formatPercent(share: number, digits = 1): string {
   const percent = share * 100;
   const smallest = 10 ** -digits;
   if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
+  // A share short of the whole must not round up to 100%, as a nonzero one must not read 0%.
+  const largest = 100 - smallest;
+  if (percent < 100 && percent > largest) return `>${largest.toFixed(digits)}%`;
   return `${percent.toFixed(digits)}%`;
 }
 
@@ -238,7 +243,7 @@ export function enumerateHourStarts(sinceTime: string, untilTime: string): reado
 }
 
 function hourOptions(hour12: boolean): Intl.DateTimeFormatOptions {
-  return hour12 ? { hour: "numeric" } : { hour: "2-digit", hourCycle: "h23" };
+  return hour12 ? { hour: "numeric", hour12: true } : { hour: "2-digit", hourCycle: "h23" };
 }
 
 function formatHour(formatter: Intl.DateTimeFormat, date: Date, hour12: boolean): string {

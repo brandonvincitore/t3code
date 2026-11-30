@@ -168,6 +168,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
+    assert.equal(result.targetThread.titleRenamed, true);
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);
     assert.equal(result.targetThread.projectId, sourceThread.projectId);
@@ -206,6 +207,7 @@ it.effect("starts a fork without the source thread's pending title regeneration"
 
     assert.isNull(result.targetThread.titleRegeneration);
     assert.equal(result.targetThread.titleManuallySet, false);
+    assert.equal(result.targetThread.titleRenamed, false);
     assert.equal(sourceProjection.thread.titleManuallySet, true);
     assert.deepEqual(sourceProjection.thread.titleRegeneration, titleRegeneration);
   }),

@@ -295,6 +295,12 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
       method: "turn/start",
       message: "goal objective must be at most 4000 characters",
     },
+    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
+    {
+      _tag: "CommandExecutionError",
+      command: "review",
+      message: "A goal objective is limited to 4000 characters (got 4001).",
+    },
   ]) {
     assert.equal(
       makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
@@ -415,6 +421,28 @@ it("does not serialize arbitrary provider causes", () => {
   });
 });
 
+it("keeps only trusted Google account verification URLs on provider failures", () => {
+  const validUrls = [
+    "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn",
+    "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture",
+  ];
+  for (const url of validUrls) {
+    assert.equal(makeProviderFailure({ verificationUrl: url }).verificationUrl, url);
+  }
+  for (const invalid of [
+    undefined,
+    "",
+    "http://accounts.google.com/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?",
+    "https://accounts.google.com/logout?continue=https://example.invalid",
+    "https://accounts.google.com.example.invalid/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture#frag",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture\u0007",
+  ]) {
+    assert.isUndefined(makeProviderFailure({ verificationUrl: invalid }).verificationUrl);
+  }
+});
+
 it.effect("keys terminal failure items by provider turn across retries and fallback paths", () =>
   Effect.gen(function* () {
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -487,6 +515,22 @@ it.each([
         code: -32600,
       }),
     );
+  },
+);
+
+it.each([true, false, undefined])(
+  "honors a turn start's explicit pre-prompt refusal (%s)",
+  (flag) => {
+    const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      providerThreadId: ProviderThreadId.make("provider-thread:refused"),
+      runId: RunId.make("run:refused"),
+      threadId: ThreadId.make("thread:refused"),
+      ...(flag === undefined ? {} : { refusedBeforePrompt: flag }),
+      cause: new Error("model selection failed"),
+    });
+    assert.equal(refusedBeforePrompt(cause), flag === true);
+    assert.equal(refusedBeforePrompt({ cause }), flag === true);
   },
 );
 

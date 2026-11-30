@@ -116,9 +116,12 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
+    /** Return no events unless this holds at commit time. */
+    readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
     readonly updateTurnCreditUsageOnly?: { readonly providerSessionId: ProviderSessionId };
@@ -131,6 +134,7 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
+    readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -412,8 +416,11 @@ const layerBase: Layer.Layer<
     // Receipt authority is merged on this transaction's connection, after any stale normalization.
     const normalizeEvents = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      runlessItemRunOrdinal?: number,
-      historyWriterId?: OrchestrationV2ProviderThread["id"],
+      options: {
+        runlessItemRunOrdinal?: number | undefined;
+        historyWriterId?: OrchestrationV2ProviderThread["id"] | undefined;
+        moveTurnItemToEnd?: OrchestrationV2TurnItem["id"] | undefined;
+      } = {},
     ) {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -436,8 +443,9 @@ const layerBase: Layer.Layer<
                 payload: yield* turnItemPositions.normalize(
                   event.payload,
                   event.payload.runId === null
-                    ? runlessItemRunOrdinal
+                    ? options.runlessItemRunOrdinal
                     : runOrdinals.get(event.payload.runId),
+                  event.payload.id === options.moveTurnItemToEnd,
                 ),
               };
             if (event.type !== "provider-thread.updated") return event;
@@ -468,7 +476,7 @@ const layerBase: Layer.Layer<
               offered.nativeThreadRef.strength === "strong" &&
               current.nativeThreadRef.nativeId === offered.nativeThreadRef.nativeId;
             const candidate =
-              sameBinding && offered.id === historyWriterId
+              sameBinding && offered.id === options.historyWriterId
                 ? offered.nativeMetadata?.nativeHistory
                 : undefined;
             const receipt =
@@ -614,7 +622,8 @@ const layerBase: Layer.Layer<
     });
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
-      input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0],
+      input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
+        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -627,6 +636,9 @@ const layerBase: Layer.Layer<
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
+          if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
+            return { committed: [], outcomes: [] };
+          }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
           if (imported !== undefined && (yield* nativeThreadOwned(imported)))
@@ -646,6 +658,7 @@ const layerBase: Layer.Layer<
             input.guardPendingUserInputCancellations === true
               ? yield* guardUserInputCancellations(metered)
               : metered,
+            { moveTurnItemToEnd: input.moveTurnItemToEnd },
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -824,7 +837,10 @@ const layerBase: Layer.Layer<
             };
           }
 
-          const normalized = yield* normalizeEvents(events, runlessItemRunOrdinal, historyWriterId);
+          const normalized = yield* normalizeEvents(events, {
+            runlessItemRunOrdinal,
+            historyWriterId,
+          });
           const storedEvents = yield* eventStore.append({ events: normalized });
           const outcomes = yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents, outcomes };

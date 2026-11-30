@@ -100,7 +100,12 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         });
       }
       // The remote parent delegated the source thread, not its forks.
-      const { delegatedFrom: _delegatedFrom, ...inherited } = input.sourceProjection.thread;
+      // Nor is a fork a step of the run its source was one of.
+      const {
+        delegatedFrom: _delegatedFrom,
+        workflowRun: _workflowRun,
+        ...inherited
+      } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         // PR context follows the conversation; watching remains the source thread's responsibility.
@@ -114,7 +119,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         titleManuallySet: input.title !== undefined,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
-        titleRenamed: false,
+        titleRenamed: input.title !== undefined,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,

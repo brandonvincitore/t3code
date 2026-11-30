@@ -45,7 +45,7 @@ export interface ModelTotals {
 
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
 export function isModelCostUnknown(model: ModelTotals): boolean {
-  return model.records > 0 && model.unpricedRecords >= model.records;
+  return model.provider !== "kiro" && model.records > 0 && model.unpricedRecords >= model.records;
 }
 
 export interface DailyTotals {
@@ -126,8 +126,8 @@ function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
 // Sources are one directory when either their legacy key or their physicalSourceId matches.
 // physicalSourceId joins a directory read natively by Windows and through a WSL mount (path
 // and dev:ino both differ); the legacy key still joins installs whose host scopes differ.
-function sourceIdentity(
-  environments: readonly EnvironmentUsage[],
+export function sourceIdentity(
+  fingerprints: Iterable<UsageSourceFingerprint>,
 ): (fingerprint: UsageSourceFingerprint) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
@@ -137,13 +137,11 @@ function sourceIdentity(
     parent.set(key, root);
     return root;
   };
-  for (const environment of environments) {
-    for (const { fingerprint } of environment.summary.sources) {
-      if (fingerprint.physicalSourceId === undefined) continue;
-      const legacy = find(fingerprintKey(fingerprint));
-      const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
-      if (legacy !== physical) parent.set(legacy, physical);
-    }
+  for (const fingerprint of fingerprints) {
+    if (fingerprint.physicalSourceId === undefined) continue;
+    const legacy = find(fingerprintKey(fingerprint));
+    const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
+    if (legacy !== physical) parent.set(legacy, physical);
   }
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
@@ -390,7 +388,11 @@ export function mergeUsage(
     }
   }
 
-  const sourceKey = sourceIdentity(current);
+  const sourceKey = sourceIdentity(
+    current.flatMap((environment) =>
+      environment.summary.sources.map((source) => source.fingerprint),
+    ),
+  );
   const {
     ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
@@ -500,8 +502,10 @@ export function mergeUsage(
       outputTokens += bucket.totals.outputTokens;
       reasoningTokens += bucket.totals.reasoningTokens;
       records += bucket.records;
-      unpricedRecords += bucket.unpricedRecords;
-      if (bucket.costSource === "providerReported") providerReportedRecords += bucket.records;
+      if (bucket.provider !== "kiro") {
+        unpricedRecords += bucket.unpricedRecords;
+        if (bucket.costSource === "providerReported") providerReportedRecords += bucket.records;
+      }
       if (bucket.categoryCostUsd !== undefined) {
         categoryCost.input += bucket.categoryCostUsd.input;
         categoryCost.cacheRead += bucket.categoryCostUsd.cacheRead;
@@ -646,6 +650,8 @@ export function mergeUsage(
     a.hourStart.localeCompare(b.hourStart),
   );
 
+  const costRecords = records - (providerAccumulator.get("kiro")?.records ?? 0);
+
   return {
     costUsd,
     uncachedInputTokens,
@@ -661,10 +667,12 @@ export function mergeUsage(
     daily,
     hourly,
     costQuality: {
-      providerReportedShare: records === 0 ? 0 : providerReportedRecords / records,
-      unpricedShare: records === 0 ? 0 : unpricedRecords / records,
+      providerReportedShare: costRecords === 0 ? 0 : providerReportedRecords / costRecords,
+      unpricedShare: costRecords === 0 ? 0 : unpricedRecords / costRecords,
       modelPricedShare:
-        records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
+        costRecords === 0
+          ? 0
+          : (costRecords - providerReportedRecords - unpricedRecords) / costRecords,
       cacheSavingsUsd,
     },
     categoryCost: {

@@ -63,6 +63,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
 } from "@t3tools/provider-core/server/failure";
+import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -683,6 +684,20 @@ export interface RunExecutionServiceV2StartRootRunInput {
     threadId: ThreadId,
     nodeIds: ReadonlyArray<NodeId>,
   ) => Effect.Effect<UnsettledWork, ProjectionStoreV2Error>;
+  /**
+   * Prepares a fresh native session after a failed load. Ownership moves before the replacement prompt starts.
+   */
+  readonly recoverLostNativeSession?: (
+    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    error: ProviderAdapter.ProviderAdapterV2Error,
+  ) => Effect.Effect<
+    | {
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly start: Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+      }
+    | undefined,
+    ProviderAdapter.ProviderAdapterV2Error
+  >;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -731,7 +746,7 @@ export class RunExecutionInterruptError extends Schema.TaggedError<RunExecutionI
 }
 
 interface StartOwner {
-  readonly input: RunExecutionServiceV2StartRootRunInput;
+  input: RunExecutionServiceV2StartRootRunInput;
   readonly accepted: Deferred.Deferred<OrchestrationV2ProviderTurn>;
   readonly terminal: Deferred.Deferred<void>;
   readonly nativeTerminal: Deferred.Deferred<void>;
@@ -764,7 +779,7 @@ function sameNativeStartBinding(
 type RunBaselineInput = Pick<
   RunExecutionServiceV2StartRootRunInput,
   "appThread" | "run" | "checkpointScope"
->;
+> & { readonly sourceOrdinalWithinScope?: number | undefined };
 
 export interface RunExecutionServiceV2Shape {
   readonly getStartOwnership: (key: StartOwnerKey) => Effect.Effect<
@@ -959,20 +974,20 @@ export const layer: Layer.Layer<
                 allocateEventId,
               })
             : [];
-        const persistedStatus =
-          input.terminal.status === "completed" ? "waiting" : input.terminal.status;
+        // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
+        const persistedStatus = input.terminal.status;
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
         const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
           input.run;
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
-          completedAt: input.terminal.status === "completed" ? null : completedAt,
+          completedAt,
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
           status: persistedStatus,
-          completedAt: input.terminal.status === "completed" ? null : completedAt,
+          completedAt,
           checkpointScopeId: input.checkpointScope.id,
         };
         const finalizedProviderThread: OrchestrationV2ProviderThread = {
@@ -1106,6 +1121,9 @@ export const layer: Layer.Layer<
                     providerInstanceId: input.run.providerInstanceId,
                     occurredAt: completedAt,
                     payload: makeProviderFailureTurnItem({
+                      ...(input.terminal.failureItemId === undefined
+                        ? {}
+                        : { id: input.terminal.failureItemId }),
                       driver: input.terminal.driver,
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1206,6 +1224,7 @@ export const layer: Layer.Layer<
         .captureBaseline({
           scope: input.checkpointScope,
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
+          sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
           thread: input.appThread,
         })
         .pipe(
@@ -1214,7 +1233,7 @@ export const layer: Layer.Layer<
               ? Effect.interrupt
               : Effect.logWarning(
                   "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
-                  { runId: input.run.id },
+                  { runId: input.run.id, cause },
                 ),
           ),
         );
@@ -1724,7 +1743,7 @@ export const layer: Layer.Layer<
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
                 providerThread,
-                attempt: input.attempt,
+                attempt: owner.input.attempt,
                 ...(input.shouldFinalizeRun === undefined
                   ? {}
                   : {
@@ -2684,7 +2703,7 @@ export const layer: Layer.Layer<
                     rootNode: input.rootNode,
                     checkpointScope: input.checkpointScope,
                     providerThread,
-                    attempt: input.attempt,
+                    attempt: owner.input.attempt,
                     writeIfRunCurrent: {
                       activeAttemptId: input.attempt.id,
                       expectedStatus: "running",
@@ -2824,7 +2843,34 @@ export const layer: Layer.Layer<
               ))
             : compact && compactThread !== undefined
               ? compactThread(turnInput)
-              : input.session.startTurn(turnInput),
+              : input.session.startTurn(turnInput).pipe(
+                  Effect.catch((error) =>
+                    Effect.gen(function* () {
+                      if (
+                        input.recoverLostNativeSession === undefined ||
+                        owner.revoked ||
+                        (yield* Deferred.isDone(owner.accepted))
+                      )
+                        return yield* error;
+                      const recovery = yield* input.recoverLostNativeSession(turnInput, error);
+                      if (!recovery) return yield* error;
+                      const nativeThreadId =
+                        recovery.providerThread.nativeThreadRef?.nativeId ?? undefined;
+                      owner.input = {
+                        ...input,
+                        providerThread: recovery.providerThread,
+                        attempt: { ...input.attempt, nativeThreadId },
+                      };
+                      yield* Ref.set(latestProviderThread, recovery.providerThread);
+                      if (owner.revoked)
+                        return yield* new ProviderAdapter.ProviderAdapterTurnPreparationError({
+                          driver: input.session.driver,
+                          cause: "Run attempt stopped before the recovered session started.",
+                        });
+                      yield* recovery.start;
+                    }),
+                  ),
+                ),
         );
         const failBeforeNativeStart = Effect.fn("RunExecutionService.failBeforeNativeStart")(
           function* (cause: Cause.Cause<unknown>) {
@@ -2834,7 +2880,7 @@ export const layer: Layer.Layer<
               rootNode: input.rootNode,
               checkpointScope: input.checkpointScope,
               providerThread: yield* Ref.get(latestProviderThread),
-              attempt: input.attempt,
+              attempt: owner.input.attempt,
               writeIfRunCurrent: { activeAttemptId: input.attempt.id, expectedStatus: "running" },
               openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
               terminal: makeFailedTerminalEvent(
@@ -2980,43 +3026,3 @@ export const layer: Layer.Layer<
     } satisfies RunExecutionServiceV2Shape);
   }),
 );
-
-/**
- * Clients send Stop without a reason; server callers acting for an agent
- * always set one, so a missing reason means a person stopped the run.
- */
-export const USER_STOP_REASON = "Stopped by user";
-
-export function makeInterruptResultTurnItem(input: {
-  readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
-  readonly run: OrchestrationV2Run;
-  readonly rootNode: OrchestrationV2ExecutionNode;
-  readonly providerThread: OrchestrationV2ProviderThread;
-  readonly reason: string | undefined;
-  readonly completedAt: DateTime.Utc;
-}): OrchestrationV2TurnItem {
-  return {
-    id: input.idAllocator.derive.runSignalTurnItem({
-      runId: input.run.id,
-      signal: "interrupt-result",
-    }),
-    threadId: input.run.threadId,
-    runId: input.run.id,
-    nodeId: input.rootNode.id,
-    providerThreadId: input.providerThread.id,
-    providerTurnId: input.rootNode.providerTurnId,
-    nativeItemRef: null,
-    parentItemId: input.idAllocator.derive.runSignalTurnItem({
-      runId: input.run.id,
-      signal: "interrupt-request",
-    }),
-    ordinal: input.run.ordinal * 100 + 98,
-    status: "interrupted",
-    title: "Interrupted",
-    startedAt: input.completedAt,
-    completedAt: input.completedAt,
-    updatedAt: input.completedAt,
-    type: "run_interrupt_result",
-    message: input.reason ?? "Stopped by the provider",
-  };
-}

@@ -14,6 +14,7 @@ import {
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
+  OrchestrationV2FileSearchResult,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -47,6 +48,14 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("preserves trailing spaces in file search result paths on the wire", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
+    const result = { fileName: "docs/Release notes.md ", line: 3 };
+    const encoded = Schema.encodeSync(codec)(result);
+    expect(encoded).toEqual(result);
+    expect(Schema.decodeSync(codec)(result)).toEqual(result);
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
@@ -400,7 +409,15 @@ describe("orchestration V2 contracts", () => {
           workflow: {
             memberKind: "step",
             scriptLanguage: "json",
-            agents: [{ state, prompt: preview, result: preview }],
+            agents: [
+              {
+                state:
+                  state === "waiting" ? "running" : state === "completed" ? "completed" : "failed",
+                ...(state === "completed" ? {} : { nativeState: state }),
+                prompt: preview,
+                result: preview,
+              },
+            ],
           },
         });
         expect(decode(json).workflow?.agents[0]).toMatchObject({
@@ -412,6 +429,7 @@ describe("orchestration V2 contracts", () => {
           speed: "standard",
         });
         expect(decode(incoming).workflow?.agents[0]).toMatchObject({
+          state,
           prompt: preview,
           result: preview,
           model: "claude-opus-5[1m]",

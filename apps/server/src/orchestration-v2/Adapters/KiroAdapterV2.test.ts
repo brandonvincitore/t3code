@@ -2139,19 +2139,27 @@ it.effect.each([
           : []),
         ...closeSession,
       ],
-      drive: ({
-        events,
-        startTurn,
-        startTurnOn,
-        continueTurn,
-        hasPendingBackgroundWork,
-        readSnapshot,
-      }) =>
+      drive: ({ events, startTurn, startTurnOn, continueTurn, hasPendingBackgroundWork }) =>
         Effect.gen(function* () {
           yield* startTurn;
           const original = yield* collectTurn(events);
           assert.equal(terminalStatus(original), "completed");
           const observedTurns: ProviderTurnId[] = [];
+          const creditUpdates = new Map<
+            ProviderTurnId,
+            NonNullable<OrchestrationV2ProviderTurn["turnCreditUsage"]>
+          >();
+          const trackCredits = events.pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (
+                  event.type === "provider_turn.updated" &&
+                  event.providerTurn.turnCreditUsage !== undefined
+                )
+                  creditUpdates.set(event.providerTurn.id, event.providerTurn.turnCreditUsage);
+              }),
+            ),
+          );
           if (timing === "overlap") yield* startTurnOn(2, "default");
           gate.release("native-wakes");
           if (timing === "streaming") yield* Deferred.await(chunks[0]!);
@@ -2188,7 +2196,7 @@ it.effect.each([
             if (timing === "streaming") yield* Deferred.await(chunks[n - 1]!);
             yield* continueTurn(n + (timing === "user-race" || timing === "overlap" ? 2 : 1));
             if (timing === "streaming") gate.release(`end-${n}`);
-            const projected = yield* collectTurn(events);
+            const projected = yield* collectTurn(trackCredits);
             assert.equal(
               terminalStatus(projected),
               n === 3 && (timing === "error" || timing === "refusal")
@@ -2198,8 +2206,7 @@ it.effect.each([
                   : "completed",
             );
             observedTurns.push(
-              projected.findLast((event) => event.type === "provider_turn.updated")!.providerTurn
-                .id,
+              projected.find((event) => event.type === "turn.terminal")!.providerTurnId,
             );
             const text = projected
               .flatMap((event) => (event.type === "message.updated" ? [event.message.text] : []))
@@ -2234,10 +2241,18 @@ it.effect.each([
           });
           assert.equal(originalTurn?.turnTokenUsage?.usageStatus, "unavailable");
           yield* Deferred.await(delivered);
-          const snapshot = yield* readSnapshot();
-          const reported = observedTurns.map(
-            (id) => snapshot.providerTurns?.find((turn) => turn.id === id)?.turnCreditUsage,
-          );
+          if (timing === "late-credits" && !creditUpdates.has(observedTurns[2]!)) {
+            yield* trackCredits.pipe(
+              Stream.takeUntil(
+                (event) =>
+                  event.type === "provider_turn.updated" &&
+                  event.creditUsageOnly === true &&
+                  event.providerTurn.id === observedTurns[2],
+              ),
+              Stream.runDrain,
+            );
+          }
+          const reported = observedTurns.map((id) => creditUpdates.get(id));
           assert.deepEqual(
             reported.map((usage) => (usage?.coverage === "observed" ? usage.credits : undefined)),
             [0, 0.02, timing === "credit-conflict" ? undefined : 0.03],
@@ -2937,7 +2952,13 @@ createInterface({input: process.stdin}).on('line', line => {
 `;
       const binaryPath = writeFakeCli({ directory: root, name: "kiro-contract", source });
       const settings = decodeKiroTestSettings({ enabled: true, binaryPath });
-      const environment = { AFM_WIRE: wirePath, AFM_CAPS: capsPath, HOME: root, KIRO_HOME: root };
+      const environment = {
+        PATH: (yield* HostProcess.Environment).PATH,
+        AFM_WIRE: wirePath,
+        AFM_CAPS: capsPath,
+        HOME: root,
+        KIRO_HOME: root,
+      };
       const instanceId = ProviderInstanceId.make(`kiro-321-${entry}`);
       const threadId = ThreadId.make(`kiro-321-${entry}`);
       const modelSelection = { instanceId, model: "default" };
@@ -6431,6 +6452,7 @@ it.live.each([
         interactionMode: "default",
       });
       const environment = {
+        PATH: (yield* HostProcess.Environment).PATH,
         HOME: home,
         KIRO_HOME: native,
         XDG_CONFIG_HOME: `${home}/xdg`,

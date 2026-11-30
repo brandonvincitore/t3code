@@ -1,44 +1,18 @@
 # Kiro
 
-T3 Code runs the [Kiro CLI](https://kiro.dev/docs/cli/) as an agent, using your own Kiro account,
-custom agents, steering, hooks, and MCP configuration.
+Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your Kiro account, custom agents, steering, hooks, and MCP config.
 
-## Set Up Kiro
+## Set up Kiro
 
-1. Install the Kiro CLI on the machine running the T3 Code server. On macOS or Linux, run
-   `curl -fsSL https://cli.kiro.dev/install | bash`. On Windows 11, run
-   `irm 'https://cli.kiro.dev/install.ps1' | iex` in PowerShell. Kiro's
-   [installation guide](https://kiro.dev/docs/getting-started/installation/) lists other options.
-2. Run `kiro-cli login` once in a terminal. Kiro Pro and higher plans can instead set an API key as
-   `KIRO_API_KEY` in the Kiro provider's environment variables.
-3. Open **Settings → Providers**, enable Kiro, and refresh it.
+1. Install the Kiro CLI on the server machine:
+   - macOS / Linux: `curl -fsSL https://cli.kiro.dev/install | bash`
+   - Windows 11 (PowerShell): `irm 'https://cli.kiro.dev/install.ps1' | iex`
+2. Run `kiro-cli login` (or set `KIRO_API_KEY` in the instance's environment variables on Kiro Pro+).
+3. Open **Settings → Providers**, enable **Kiro**, and refresh. Set **Binary path** if `kiro-cli` (typically `~/.local/bin`) isn't on `PATH`.
 
-If `kiro-cli` is not on the server's `PATH`, set its **Binary path**. On macOS and Linux, the
-installer usually puts it in `~/.local/bin`. T3 Code starts Kiro's CLI V3 engine, so a Kiro CLI
-that cannot run V3 will not start.
+## Models and custom agents
 
-## Models
-
-The model picker lists the models your Kiro account can use once Kiro is signed in. New threads
-start on your Kiro default model: `auto`, which lets Kiro choose, unless your account or
-organization sets another. A model your account cannot use stops the turn with an error instead of
-running on another model.
-
-Models with adjustable reasoning effort, such as recent Claude Opus and Sonnet models and GPT-5.6,
-show a **Reasoning** setting with only the levels Kiro offers for that model, including a concrete
-Kiro default model. You can choose a level before your first message. With no level selected, Kiro
-keeps its own setting. The `auto` model has no effort control.
-
-## Agents
-
-The **Agent** setting next to the model picks the
-[Kiro agent](https://kiro.dev/docs/custom-agents/) a thread runs as: Kiro's built-in agents such as
-Spec and Plan, and active agents in `~/.kiro/agents` and the project's `.kiro/agents`. Kiro's
-workspace policy decides which agents are available. Refresh after changing configuration;
-live session advertisements update that workspace's choices without affecting other projects.
-
-The thread's model still applies when an agent sets its own `model`. An agent that was removed
-leaves the thread on Kiro's current agent.
+Choose a model from your signed-in Kiro account. Models with adjustable effort expose the levels Kiro offers in **Reasoning**. New threads use your Kiro default model. The **Agent** selector includes active built-in, user and project agents. Refresh the provider after changing workspace configuration. The thread’s model takes precedence over the agent’s model.
 
 ## MCP Servers
 
@@ -124,29 +98,16 @@ Paused workflows remain waiting, with Kiro's reason shown. **Stop workflow** can
 through Kiro without stopping another workflow or the parent chat. A server restart ends the
 running provider process; the recorded workflow history remains available.
 
-## Permission Modes
+## Permission modes
 
-Kiro asks before tool calls such as writes and commands, and T3 Code answers by the permission mode:
+- **Supervised** prompts for writes and commands, disables Kiro Autopilot, and asks you to review file changes at the end of a turn.
+- **Auto (Approve for Me)** uses Kiro’s native classifier for routine actions. Uncertain actions ask for approval. The CLI must advertise support and the policy for the thread must allow it.
+- **Full access** approves tool calls automatically with Autopilot on.
 
-- **Supervised** sends those requests to you. Kiro's Autopilot is off, so Kiro also asks you to
-  review the turn's file changes before it finishes.
-- **Auto (Approve for Me)** uses Kiro’s native permission classifier for routine actions.
-  Uncertain or refused actions still ask you. This requires a Kiro CLI version that advertises
-  Approve for Me and consumes your Kiro plan. Native account or backend failures
-  can still require your approval. T3 refuses to start Auto if native activation is unavailable
-  or an explicit approval, sandbox, Plan, or stricter managed restriction cannot be enforced.
-- **Full access** approves them without asking you. Autopilot stays on, so there is no review step.
+Switching out of Auto reopens the conversation with the classifier disabled. Kiro offers no **Auto-accept edits** mode. **Always allow** saves a workspace-wide rule and appears only when Kiro offers no one-time choice.
 
-Switching out of Auto reopens the native conversation with the classifier disabled.
-Kiro offers no **Auto-accept edits**. Approvals offer only the choices Kiro sends. Kiro's
-**Always allow** saves a rule for the whole workspace, so T3 Code shows it only when Kiro offers no
-one-time choice.
+## Steering, forks, and compaction
 
-## Steering, Forks and Compaction
-
-- A message you send while Kiro is working joins the running turn. Kiro reads it once its current
-  step or tool call finishes. A message with images stops the turn and starts a new one with it.
-- Forking a thread from a message gives the fork Kiro's own copy of the conversation up to that
-  message.
-- `/compact` uses Kiro's own compaction. Kiro also compacts on its own as the conversation fills its
-  context.
+- **Steering**: Text follow-ups join the running turn after the current step; messages with images restart the turn.
+- **Forking**: Uses Kiro's native conversation copy up to the selected message.
+- **Compaction**: Supports `/compact` as well as Kiro's automatic compaction.

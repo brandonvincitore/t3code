@@ -166,6 +166,17 @@ describe("ACP native session ownership", () => {
           (yield* h.service.deleteSession(target).pipe(Effect.flip)).reason,
           "session_delete_failed",
         );
+        const initial = h.shells.get(owner)!;
+        h.shells.set(owner, {
+          ...initial,
+          latestRunId: null,
+          projectId: ProjectId.make("another-project"),
+        });
+        assert.deepEqual(yield* h.service.importSession(target), {
+          threadId: owner,
+          imported: true,
+        });
+        assert.equal(h.calls.imports, 1);
         const sql = yield* SqlClient.SqlClient;
         yield* sql`
           INSERT INTO orchestration_v2_projection_nodes
@@ -205,7 +216,7 @@ describe("ACP native session ownership", () => {
           "session_delete_failed",
         );
         assert.equal(h.calls.launches, 0);
-        assert.equal(h.calls.imports, 0);
+        assert.equal(h.calls.imports, 1);
         assert.equal(h.calls.deletions, 0);
       }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
   );

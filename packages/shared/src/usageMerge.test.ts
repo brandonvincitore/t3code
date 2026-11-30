@@ -745,10 +745,27 @@ describe("mergeUsage", () => {
                 costSource: "unpriced",
                 unpricedRecords: 5,
               }),
+              bucket({
+                provider: "kiro",
+                model: "kiro-auto",
+                costUsd: 0,
+                cacheSavingsUsd: 0,
+                costSource: "unpriced",
+                unpricedRecords: 5,
+                credits: 2,
+                totals: {
+                  uncachedInputTokens: 0,
+                  cachedInputTokens: 0,
+                  cacheCreationTokens: 0,
+                  outputTokens: 0,
+                  reasoningTokens: 0,
+                },
+              }),
             ],
             [
               { provider: "claude", hostId: "mac", homePath: "/a/.claude" },
               { provider: "codex", hostId: "mac", homePath: "/a/.codex" },
+              { provider: "kiro", hostId: "mac", homePath: "/a/.kiro" },
             ],
           ),
         ),
@@ -756,6 +773,9 @@ describe("mergeUsage", () => {
       USAGE_CONTRACT_VERSION,
     );
 
+    expect(merged.records).toBe(15);
+    expect(merged.costUsd).toBe(75);
+    expect(merged.costQuality).toMatchObject({ unpricedShare: 0.5, modelPricedShare: 0.5 });
     expect(merged.models.find((model) => model.model === "unknown-model")?.unpricedRecords).toBe(5);
     expect(merged.models.filter(isModelCostUnknown).map((model) => model.model)).toEqual([
       "unknown-model",
