@@ -427,9 +427,21 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.secondary = true;
     state.secondaryDenied = true;
-    await using screen = await render(<ScheduledTasksSettings />);
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    registry.set(taskList(environmentId), AsyncResult.success({ tasks: [task], timeZone: "UTC" }));
+    registry.set(taskList(secondaryId), AsyncResult.success({ tasks: [], timeZone: "UTC" }));
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings />
+      </RegistryContext.Provider>,
+    );
     await expect
-      .element(screen.getByText("Secondary: Example Corp's policy does not allow scheduled tasks."))
+      .element(
+        screen.getByText("Secondary: Example Corp's policy does not allow scheduled tasks.", {
+          exact: true,
+        }),
+      )
       .toBeVisible();
   });
 
