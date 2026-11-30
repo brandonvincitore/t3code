@@ -50,6 +50,8 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
+import { delegatedWakeTextForProvider } from "./DelegatedTaskWake.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -124,6 +126,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
 );
 
 const layerTest = Layer.mergeAll(
+  ProjectionStore.layer,
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
   ThreadCommandExecutor.layer,
@@ -973,6 +976,15 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         `Delegated task ${deferredTaskId} (Inspect regression) in child thread thread:inline-budget-child:${deferredTaskId} [${testCase.inlineFirst ? "cancelled" : "failed"}]`,
       );
       assert.include(message.text, `Use task_status with taskId ${deferredTaskId}`);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const managedText = yield* delegatedWakeTextForProvider(message, false, projections);
+      assert.equal(
+        managedText,
+        message.text.replace(
+          ` Use task_status with taskId ${deferredTaskId} to read the result.`,
+          "",
+        ),
+      );
       assert.deepEqual(message.delegatedCompletion?.taskIds, [firstTaskId, secondTaskId]);
       assert.equal(
         projection.subagents.find((candidate) => candidate.id === deferredTaskId)?.result,

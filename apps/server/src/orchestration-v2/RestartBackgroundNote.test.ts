@@ -322,6 +322,10 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   // A /clear turn starts a fresh provider thread that never saw the stopped tasks.
   assert.deepEqual(pending([spawning], codexThread), []);
   assert.equal(stoppedDelegatedTasksNote([stopped]).split("\n")[1], "- Build A (task stopped)");
+  assert.equal(
+    stoppedDelegatedTasksNote([stopped], false),
+    "Stop on this thread also stopped these delegated tasks before they finished.\n- Build A (task stopped)",
+  );
   // Requested while the task was still settling, so its turn start could not see it.
   const racing = run(2, claudeThread, { requestedAt: at(0), startedAt: at(2) });
   assert.deepEqual(pending([spawning, racing]), [stopped]);

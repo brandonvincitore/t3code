@@ -25,6 +25,28 @@ export const isSlashCommandMessage = (message: {
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
 
+function coverageForProvider(
+  handoff: OrchestrationV2ContextHandoff,
+  t3McpAvailable: boolean,
+): string {
+  const stored = handoff.history?.coverage;
+  if (stored) {
+    if (t3McpAvailable) return stored;
+    const provenance = stored
+      .split("\n")
+      .filter((line) => !line.startsWith("Recover ") || !line.includes("t3_thread_read"))
+      .join("\n");
+    if (provenance) return provenance;
+  }
+  const runs = `${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}`;
+  if (!t3McpAvailable) {
+    return handoff.strategy === "fork_delta_summary"
+      ? `Covered fork runs: ${runs}.`
+      : `From thread ${handoff.threadId}, runs ${runs}.`;
+  }
+  return `From thread ${handoff.threadId}, runs ${runs}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`;
+}
+
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <InjectError = never, PersistError = never, BudgetError = never>(input: {
@@ -52,12 +74,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     let coverage = pending
       .map(
         (handoff) =>
-          `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
-            input.t3McpAvailable === false
-              ? `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}.`
-              : (handoff.history?.coverage ??
-                `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`)
-          }`,
+          `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${coverageForProvider(handoff, input.t3McpAvailable !== false)}`,
       )
       .join("\n");
     if (historyCost([], coverage) > Math.min(4_000, budget / 2)) {

@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { delegatedWakeTextForProvider } from "./DelegatedTaskWake.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -127,6 +128,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const t3McpAvailable = managedPolicy?.limits?.t3McpServer !== false;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
@@ -470,8 +472,8 @@ export const layer: Layer.Layer<
                 text: withMessageSenderNote(
                   message,
                   projectComposerContextForProvider({
-                    t3McpAvailable: managedPolicy?.limits?.t3McpServer !== false,
-                    text: message.text,
+                    t3McpAvailable,
+                    text: yield* delegatedWakeTextForProvider(message, t3McpAvailable, projections),
                     records: message.context?.records ?? [],
                   }),
                 ),

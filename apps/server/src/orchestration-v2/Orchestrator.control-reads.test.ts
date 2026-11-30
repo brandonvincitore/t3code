@@ -45,6 +45,7 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { delegatedWakeTextForProvider } from "./DelegatedTaskWake.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -1541,6 +1542,17 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       (message) => message.notification !== undefined,
     );
     assert.include(wakes[0]?.text, "asked a question and is still working");
+    const wake = wakes[0]!;
+    const managedText = yield* delegatedWakeTextForProvider(wake, false, projections);
+    assert.equal(
+      managedText,
+      `Delegated task ${task.id} asked a question and is still working. Child thread: ${task.childThreadId}. Request: ${asyncQuestion.payload.id}.`,
+    );
+    assert.equal(yield* delegatedWakeTextForProvider(wake, true, projections), wake.text);
+    assert.equal(
+      yield* delegatedWakeTextForProvider({ ...wake, createdBy: "user" }, false, projections),
+      wake.text,
+    );
     assert.deepEqual(
       wakes.map((message) => message.notification),
       [
@@ -1628,6 +1640,10 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       1,
     );
     assert.include(caughtUp[1]?.text, "is blocked on a question");
+    assert.equal(
+      yield* delegatedWakeTextForProvider(caughtUp[1]!, false, projections),
+      `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered. Child thread: ${task.childThreadId}. Request: ${question.payload.id}.`,
+    );
     assert.isFalse(
       caughtUp.some((message) => message.text.includes(`requestId ${answered.payload.id}.`)),
     );

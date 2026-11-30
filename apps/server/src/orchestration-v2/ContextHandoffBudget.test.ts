@@ -484,6 +484,41 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
+  it.effect("retains the fork source and run range on managed merge-back", () =>
+    Effect.gen(function* () {
+      const coveredRunOrdinals = { from: 2, to: 4 };
+      const coverage = handoffCoverage({
+        threadId: "fork-original",
+        coveredRunOrdinals,
+        items: [],
+      });
+      const delivered = yield* deliverContextHandoffs({
+        handoffs: [
+          {
+            ...handoff,
+            threadId: ThreadId.make("parent-target"),
+            strategy: "fork_delta_summary",
+            coveredRunOrdinals,
+            history: {
+              coverage,
+              messages: [message("item:quoted", "user", "What does t3_thread_read do?")],
+              omittedItems: 0,
+            },
+          },
+        ],
+        providerThread,
+        t3McpAvailable: false,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(delivered.context, "Thread: fork-original. Covered app runs: 2-4.");
+      assert.include(delivered.context, "Source item range: none through none.");
+      assert.notInclude(delivered.context, "parent-target");
+      assert.notInclude(delivered.context, "with t3_thread_read(");
+      assert.include(delivered.context, "What does t3_thread_read do?");
+    }),
+  );
   it.effect.each([
     { native: true, label: "injected" },
     { native: false, label: "inline" },

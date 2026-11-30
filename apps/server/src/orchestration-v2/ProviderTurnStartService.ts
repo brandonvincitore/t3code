@@ -77,6 +77,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { delegatedWakeTextForProvider } from "./DelegatedTaskWake.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -800,6 +801,11 @@ export const layer: Layer.Layer<
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
       const bufferedWake = isBufferedProviderNotification(providerMessage);
+      const providerText = yield* delegatedWakeTextForProvider(
+        providerMessage,
+        t3McpAvailable,
+        projectionStore,
+      );
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -901,7 +907,7 @@ export const layer: Layer.Layer<
                 instanceId: authInstanceId,
                 text: projectComposerContextForProvider({
                   t3McpAvailable,
-                  text: providerMessage.text,
+                  text: providerText,
                   records: providerMessage.context?.records ?? [],
                 }),
                 hasAttachments: false,
@@ -1358,7 +1364,7 @@ export const layer: Layer.Layer<
         providerMessage,
         projectComposerContextForProvider({
           t3McpAvailable,
-          text: providerMessage.text,
+          text: providerText,
           records: providerMessage.context?.records ?? [],
         }),
       );
@@ -1423,7 +1429,7 @@ export const layer: Layer.Layer<
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
-        stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks, t3McpAvailable),
       ]
         .filter((part) => part !== "")
         .join("\n\n");

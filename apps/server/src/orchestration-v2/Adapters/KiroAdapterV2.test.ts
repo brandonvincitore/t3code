@@ -6278,6 +6278,13 @@ describe("KiroAdapterV2 MCP tools", () => {
             }),
             answer(method, sessionSetup([])),
             prompt,
+            kiroSecretRequest("_kiro/userInput", {
+              sessionId: SESSION_ID,
+              toolCallId: "managed-question",
+              question: "Which environment?",
+              options: [{ title: "Staging" }, { title: "Production" }],
+            }),
+            kiroSecretResponse("_kiro/userInput", { action: "answered", answer: "Staging" }),
             update({
               sessionUpdate: "session_info_update",
               _meta: {
@@ -6293,10 +6300,28 @@ describe("KiroAdapterV2 MCP tools", () => {
             answer("session/prompt", { stopReason: "end_turn" }),
             ...closeSession,
           ],
-          drive: ({ events, startTurn, startTurnOn }) =>
+          drive: ({ events, startTurn, startTurnOn, answerQuestion }) =>
             Effect.gen(function* () {
               yield* startTurn;
-              assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+              const first = yield* collectTurn(
+                events.pipe(
+                  Stream.tap((event) => {
+                    if (
+                      event.type !== "turn_item.updated" ||
+                      event.turnItem.type !== "user_input_request"
+                    )
+                      return Effect.void;
+                    const item = event.turnItem;
+                    assert.equal(item.questions[0]?.question, "Which environment?");
+                    assert.deepEqual(
+                      item.questions[0]?.options.map((option) => option.value),
+                      ["Staging", "Production"],
+                    );
+                    return answerQuestion(item.requestId, { answer: "Staging" });
+                  }),
+                ),
+              );
+              assert.equal(terminalStatus(first), "completed");
               yield* startTurnOn(2, "default");
               assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
             }),

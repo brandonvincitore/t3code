@@ -210,10 +210,15 @@ export function pendingStoppedDelegatedTasks(input: {
   );
 }
 
-export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Subagent>): string {
+export function stoppedDelegatedTasksNote(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  t3McpAvailable = true,
+): string {
   const omitted = tasks.length - MAX_NOTE_ENTRIES;
   return [
-    "Note: Stop on this thread also stopped these delegated tasks before they finished. They will not report back on their own, so check them with task_status and start again what you still need:",
+    t3McpAvailable
+      ? "Note: Stop on this thread also stopped these delegated tasks before they finished. They will not report back on their own, so check them with task_status and start again what you still need:"
+      : "Stop on this thread also stopped these delegated tasks before they finished.",
     ...tasks
       .slice(0, MAX_NOTE_ENTRIES)
       .map(
