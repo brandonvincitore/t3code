@@ -782,14 +782,26 @@ function pendingThreadTitleGenerationEffect(
   };
 }
 
+function hasManualThreadTitle(thread: OrchestrationV2AppThread): boolean {
+  if ((thread.titleRenamed ?? thread.titleManuallySet) === true) return true;
+  // Published MCP forks used titleManuallySet for explicit names. The UI also set it for labels.
+  return (
+    thread.creationSource === "mcp" &&
+    thread.lineage.relationshipToParent === "fork" &&
+    thread.titleManuallySet === true &&
+    thread.titleRegeneration == null &&
+    (thread.lastTitleRegeneration == null ||
+      DateTime.isLessThan(thread.lastTitleRegeneration.completedAt, thread.createdAt))
+  );
+}
+
 // Clients seed a new thread with its first message, and empty threads start as "New thread" or
 // an agent's placeholder. Any other title on a thread without messages was chosen on purpose.
-// A fork or side chat starts with a title its first message replaces, so only a rename keeps it.
+// A fork or side chat starts with a title its first message can replace.
 function hasTitleSetBeforeFirstMessage(
   thread: OrchestrationV2AppThread,
   titleSeed: string | undefined,
 ): boolean {
-  if ((thread.titleRenamed ?? thread.titleManuallySet) === true) return true;
   const title = thread.title.trim();
   return (
     thread.forkedFrom === null &&
@@ -7855,7 +7867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
       !isNativeMaintenanceCommand(command) &&
-      (projection.thread.titleRenamed ?? projection.thread.titleManuallySet) !== true &&
+      !hasManualThreadTitle(projection.thread) &&
       (seedsUntitledThread || (command.createdBy === "user" && (yield* onlyMaintenanceHistory)))
     ) {
       const now = yield* DateTime.now;

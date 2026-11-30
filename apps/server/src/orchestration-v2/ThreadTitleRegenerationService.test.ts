@@ -502,6 +502,43 @@ describe("ThreadTitleRegenerationService", () => {
     },
     { name: "named MCP fork", title: "Seed title fork", creationSource: "mcp", generates: false },
     {
+      name: "legacy named MCP fork",
+      title: "Seed title fork",
+      creationSource: "mcp",
+      legacyTitleManuallySet: true,
+      generates: false,
+    },
+    {
+      name: "legacy named MCP fork, then compacted",
+      title: "Seed title fork",
+      creationSource: "mcp",
+      legacyTitleManuallySet: true,
+      compactFirst: true,
+      generates: false,
+    },
+    {
+      name: "legacy unnamed MCP fork",
+      creationSource: "mcp",
+      legacyTitleManuallySet: false,
+      generates: true,
+    },
+    {
+      name: "legacy mobile side chat",
+      title: "Discussion annexe",
+      creationSource: "mobile",
+      sideChat: true,
+      latestStable: true,
+      legacyTitleManuallySet: true,
+      generates: true,
+    },
+    {
+      name: "legacy web rewind",
+      title: "Seed title fork",
+      creationSource: "web",
+      legacyTitleManuallySet: true,
+      generates: true,
+    },
+    {
       name: "named web fork",
       title: "Storage migration notes",
       creationSource: "web",
@@ -514,13 +551,40 @@ describe("ThreadTitleRegenerationService", () => {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const { forkThreadId } = yield* forkSeededSource("thread:title:fork-placeholder", testCase);
+        const { thread } = yield* threads.getThreadRecords(forkThreadId, []);
+        if ("legacyTitleManuallySet" in testCase) {
+          const eventSink = yield* EventSink.EventSinkV2;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("event:title:fork-placeholder:legacy"),
+                type: "thread.metadata-updated",
+                threadId: forkThreadId,
+                occurredAt: thread.updatedAt,
+                payload: {
+                  ...thread,
+                  titleManuallySet: testCase.legacyTitleManuallySet,
+                  titleRenamed: false,
+                },
+              },
+            ],
+          });
+        }
         const command = "command:title:fork-placeholder:message";
         const titleSeed = "Try SQLite instead";
+        if ("compactFirst" in testCase) {
+          yield* dispatchUserMessage({
+            command: "command:title:fork-placeholder:compact",
+            threadId: forkThreadId,
+            text: "/compact",
+            titleSeed: "/compact",
+          });
+        }
         yield* dispatchUserMessage({ command, threadId: forkThreadId, text: titleSeed, titleSeed });
 
         const effects = yield* outbox.listByCommandId(CommandId.make(command));
         const fork = yield* threads.getThreadRecords(forkThreadId, []);
-        assert.equal(fork.thread.title, testCase.generates ? titleSeed : testCase.title);
+        assert.equal(fork.thread.title, testCase.generates ? titleSeed : thread.title);
         assert.equal(
           effects.some((effect) => effect.request.type === "thread-title.generate"),
           testCase.generates,
@@ -563,7 +627,10 @@ describe("ThreadTitleRegenerationService", () => {
         yield* rename("renamed", forkThreadId, "Storage migration notes");
         yield* rename("source", sourceThreadId, "Renamed source");
         const forkOfRenamedSource = yield* fork("fork-of-renamed-source");
-        const regenerated = yield* fork("regenerated");
+        const { forkThreadId: regenerated } = yield* forkSeededSource(`${prefix}:regenerated`, {
+          title: "MCP name",
+          creationSource: "mcp",
+        });
         yield* rename("regenerated", regenerated, "Scratch name");
         yield* titleRegeneration.execute({
           threadId: regenerated,
