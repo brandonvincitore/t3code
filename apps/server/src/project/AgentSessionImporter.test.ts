@@ -2084,12 +2084,20 @@ it.live(
         status: "busy",
         reason: "lease_present",
       });
+      const importHistory = importer.importNativeHistory({
+        threadId,
+        workspaceRoot: "/workspace/project",
+      });
+      expect(yield* Effect.result(importHistory)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "NativeHistoryReadError", status: "busy", reason: "lease_present" },
+      });
       const lease = `${native}/session-leases/pipe-proof.lease`;
       expect(yield* fs.readFileString(lease)).toBe("synthetic foreign lease");
       // The fixture acts as the user releasing a lease; production never removes one.
       yield* fs.remove(lease);
-      const synced = yield* importer.syncNativeHistory(input);
-      expect(synced).toMatchObject({ status: "synced", addedItems: 3 });
+      expect(yield* importHistory).toBe(3);
+      expect(yield* importHistory).toBe(0);
       const reconstructed = yield* makeImporter([], Effect.void, () => Effect.succeed(adapter));
       expect(yield* reconstructed.syncNativeHistory(input)).toMatchObject({
         status: "synced",

@@ -12,6 +12,7 @@ import {
   AgentSessionScanError,
   AgentSessionSource,
   EventId,
+  NativeHistoryReadError,
   ProjectId,
   ProviderDriverKind,
   ThreadId,
@@ -684,11 +685,13 @@ const make = Effect.gen(function* () {
       (owner) => owner.id === bound.thread.activeProviderThreadId,
     );
     if (owner?.driver === "kiro") {
-      return (yield* syncNativeHistory({
+      const { status, reason, addedItems } = yield* syncNativeHistory({
         threadId: input.threadId,
         projectId: bound.thread.projectId,
         instanceId: owner.providerInstanceId,
-      })).addedItems;
+      });
+      if (status !== "synced") return yield* new NativeHistoryReadError({ status, reason });
+      return addedItems;
     }
     const pendingThread = Effect.map(
       orchestrator.getThreadRecords(input.threadId, ["providerThreads", "runs"]),
