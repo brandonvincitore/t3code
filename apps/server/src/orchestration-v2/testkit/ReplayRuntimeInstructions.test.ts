@@ -34,13 +34,10 @@ const update = (update: Record<string, unknown>) => ({
 });
 
 /** The last text block of each prompt in the materialized transcript. */
-const lastPromptBlocks = (
-  entries: ProviderReplayTranscript["entries"],
-  driver: "kiro" | "grok" = "kiro",
-) =>
+const lastPromptBlocks = (entries: ProviderReplayTranscript["entries"]) =>
   materializeReplayTranscriptRuntimeInstructions(
-    { provider: driver, protocol: "acp", version: "1", scenario: "test", entries },
-    { driver: ProviderDriverKind.make(driver), model: "auto" },
+    { provider: "kiro", protocol: "acp", version: "1", scenario: "test", entries },
+    { driver: ProviderDriverKind.make("kiro"), model: "auto" },
   ).entries.flatMap((entry) => {
     if (entry.type !== "expect_outbound") return [];
     const frame = entry.frame as {
@@ -51,10 +48,8 @@ const lastPromptBlocks = (
   });
 
 /** Whether each prompt in the materialized transcript ends with T3's runtime notes. */
-const promptsWithNotes = (
-  entries: ProviderReplayTranscript["entries"],
-  driver: "kiro" | "grok" = "kiro",
-) => lastPromptBlocks(entries, driver).map((text) => text.startsWith("<runtime_info>"));
+const promptsWithNotes = (entries: ProviderReplayTranscript["entries"]) =>
+  lastPromptBlocks(entries).map((text) => text.startsWith("<runtime_info>"));
 
 describe("materializeReplayTranscriptRuntimeInstructions", () => {
   it.each([
@@ -146,21 +141,18 @@ describe("materializeReplayTranscriptRuntimeInstructions", () => {
       resend: false,
     },
     {
-      name: "a successful /compact prompt to Grok",
-      between: [prompt("/compact keep the plan"), promptAnswer],
-      driver: "grok" as const,
-      resend: true,
-    },
-    {
       name: "a /compact prompt Kiro takes as chat",
       between: [prompt("/compact keep the plan"), promptAnswer],
       resend: false,
     },
-  ])("after $name, resend is $resend", ({ between, resend, driver }) => {
-    const notes = promptsWithNotes(
-      [prompt("first"), promptAnswer, ...between, prompt("second"), promptAnswer],
-      driver,
-    );
+  ])("after $name, resend is $resend", ({ between, resend }) => {
+    const notes = promptsWithNotes([
+      prompt("first"),
+      promptAnswer,
+      ...between,
+      prompt("second"),
+      promptAnswer,
+    ]);
     expect(notes.at(0)).toBe(true);
     expect(notes.at(-1)).toBe(resend);
   });

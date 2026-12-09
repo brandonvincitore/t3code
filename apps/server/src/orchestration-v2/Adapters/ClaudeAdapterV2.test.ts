@@ -605,26 +605,26 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     });
     // A client the user registered with Google, which offers no self-registration. The SDK's
     // config type has no `oauth` yet, so the expected server is not checked against it.
-    const gmail = {
-      type: "http" as const,
-      url: "https://gmailmcp.googleapis.com/mcp/v1",
-      headers: {},
-      oauth: { clientId: "client-id", clientSecret: "client-secret" },
+    const directServers = {
+      supabase: {
+        type: "stdio" as const,
+        command: "npx",
+        args: ["-y", "@supabase/mcp-server-supabase"],
+        env: { SUPABASE_ACCESS_TOKEN: "token" },
+      },
+      gmail: {
+        type: "http" as const,
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        headers: {},
+        oauth: { clientId: "client-id", clientSecret: "client-secret" },
+      },
     };
+    const sdkSettings = { skillOverrides: { "grill-me": "off" } } as const;
     assert.deepEqual(overrides, {
       // Its tools go through the session's approval like any other tool.
       allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
-      mcpServers: {
-        supabase: {
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@supabase/mcp-server-supabase"],
-          env: { SUPABASE_ACCESS_TOKEN: "token" },
-        },
-        gmail,
-        ...T3_MCP_SERVERS,
-      },
-      sdkSettings: { skillOverrides: { "grill-me": "off" } },
+      mcpServers: { ...directServers, ...T3_MCP_SERVERS },
+      sdkSettings,
     });
 
     const managed = ClaudeAdapterV2.claudeMcpQueryOverrides({
@@ -632,9 +632,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       tools: mcpSession.tools,
       readOnlySandbox: false,
     });
-    assert.deepEqual(Object.keys(managed.mcpServers ?? {}), ["supabase"]);
-    assert.deepEqual(managed.sdkSettings, overrides.sdkSettings);
-    assert.isUndefined(managed.allowedTools);
+    assert.deepEqual(managed, { mcpServers: directServers, sdkSettings });
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
     const clearedKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
       queryPolicy,

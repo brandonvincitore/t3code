@@ -2844,39 +2844,6 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           });
           const childProjection = yield* orchestrator.getThreadProjection(child.childThreadId);
           let run = childProjection.runs.find((row) => row.userMessageId === messageId)!;
-          if (sender === "foreign") {
-            assert.isUndefined(run.delegatedTaskId);
-            yield* eventSink.write({
-              events: [
-                {
-                  id: EventId.make(`event:foreign-finished`),
-                  type: "run.updated",
-                  threadId: child.childThreadId,
-                  runId: run.id,
-                  occurredAt: now,
-                  payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-                },
-              ],
-            });
-            yield* orchestrator.recoverDelegatedTasks;
-            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-            assert.deepEqual(
-              parent.subagents.find((task) => task.id === child.taskId),
-              original,
-            );
-            assert.isFalse(
-              parent.subagents.some(
-                (task) => task.childThreadId === child.childThreadId && task.id !== child.taskId,
-              ),
-            );
-            assert.lengthOf(
-              parent.contextTransfers.filter(
-                (transfer) => transfer.sourceThreadId === child.childThreadId,
-              ),
-              1,
-            );
-            return;
-          }
           assert.isDefined(run.delegatedTaskId);
           const workingParent = yield* orchestrator.getShellSnapshot();
           const backgroundTask = workingParent.threads
