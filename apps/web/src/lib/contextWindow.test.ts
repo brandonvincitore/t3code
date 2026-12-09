@@ -1,18 +1,13 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { formatContextWindowCompactionMessage } from "../components/chat/compaction.logic";
 import * as DateTime from "effect/DateTime";
-import {
-  ContextTransferId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ContextTransferId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import { formatContextWindowTokens } from "./contextWindow";
 import {
   deriveLatestContextWindowSnapshot,
   deriveContextWindowDisplay,
@@ -263,102 +258,20 @@ describe("latestProviderTurnTokenUsage", () => {
       }),
     ).toBe(true);
   });
+});
 
-  it("replaces inherited usage with the fork's own report", () => {
-    const tokenUsage = { usedTokens: 42_000, updatedAt: "2026-10-19T12:10:00.000Z" };
+describe("formatContextWindowTokens", () => {
+  it("rounds exact half-step token counts up in both units", () => {
     expect(
-      latestProviderTurnTokenUsage(
-        [{ providerThreadId: ProviderThreadId.make("provider-thread"), tokenUsage }],
-        forkProjection(),
+      [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map((value) =>
+        formatContextWindowTokens(value, "en"),
       ),
-    ).toEqual(tokenUsage);
+    ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
   });
 
-  it("prefers the active provider thread's older report over a newer retired one", () => {
-    const turns = [
-      {
-        providerThreadId: ProviderThreadId.make("pi-thread"),
-        tokenUsage: decodeTokenUsage({
-          usedTokens: 180_000,
-          maxTokens: 200_000,
-          updatedAt: "2026-10-19T12:10:00.000Z",
-        }),
-      },
-      {
-        providerThreadId: ProviderThreadId.make("acp-thread"),
-        tokenUsage: decodeTokenUsage({
-          usedTokens: 12_000,
-          maxTokens: 200_000,
-          updatedAt: "2026-10-19T11:00:00.000Z",
-        }),
-      },
-    ];
-    const liveUsage = latestProviderTurnTokenUsage(turns, null, {
-      id: ProviderThreadId.make("acp-thread"),
-      contextUsage: null,
-    });
-    expect(liveUsage?.usedTokens).toBe(12_000);
-  });
-
-  it.each([0, 42_000])(
-    "prefers target provider-thread usage of %d tokens over inherited usage",
-    (usedTokens) => {
-      const providerThread = {
-        id: ProviderThreadId.make("provider-thread"),
-        contextUsage: {
-          usedTokens,
-          maxTokens: 200_000,
-          cost: { amount: 0.42, currency: "USD" },
-        },
-        updatedAt: DateTime.makeUnsafe("2026-10-19T12:10:00.000Z"),
-      };
-      const usage = latestProviderTurnTokenUsage([], forkProjection(), providerThread);
-      const snapshot = deriveLatestContextWindowSnapshot([], usage, providerThread);
-
-      expect(snapshot).toMatchObject({
-        usedTokens,
-        maxTokens: 200_000,
-        cost: { amount: 0.42, currency: "USD" },
-        updatedAt: "2026-10-19T12:10:00.000Z",
-      });
-    },
-  );
-
-  it("keeps the fallback after a native fork is consumed", () => {
-    const projection = forkProjection();
-    const transfer = projection.contextTransfers[0]!;
+  it("uses the formatting locale's decimal separator for fractional values", () => {
     expect(
-      latestProviderTurnTokenUsage([], {
-        ...projection,
-        contextTransfers: [
-          {
-            ...transfer,
-            status: "consumed",
-            resolution: {
-              strategy: "native_fork",
-              providerThreadRef: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                nativeId: "fork",
-                strength: "strong",
-              },
-            },
-          },
-        ],
-      }),
-    ).toEqual(sourceUsage);
-  });
-
-  it("does not reuse usage for portable handoffs, different providers, or missing history", () => {
-    const projection = forkProjection();
-    const transfer = projection.contextTransfers[0]!;
-    for (const contextTransfers of [
-      [],
-      [{ ...transfer, sourceTokenUsage: undefined }],
-      [{ ...transfer, status: "resolved_portable" as const }],
-      [{ ...transfer, sourceProviderInstanceId: ProviderInstanceId.make("other") }],
-      [{ ...transfer, sourcePoint: { ...transfer.sourcePoint, runId: RunId.make("later") } }],
-    ]) {
-      expect(latestProviderTurnTokenUsage([], { ...projection, contextTransfers })).toBeNull();
-    }
+      [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
+    ).toEqual(["1,5k", "12k", "1,5m"]);
   });
 });

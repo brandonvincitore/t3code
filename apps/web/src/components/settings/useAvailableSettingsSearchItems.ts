@@ -26,6 +26,16 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
+/** The Tools page also manages direct MCP configuration when policy turns the gateway off. */
+export function useHasMcpGatewayEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    ({ serverConfig }) =>
+      serverConfig?.settings.mcpGatewayEnabled === true ||
+      serverConfig?.managedPolicy?.limits?.t3McpServer === false,
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -58,6 +68,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -93,5 +104,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasMcpGatewayEnvironment,
   });
 }

@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import type { NativeHistorySyncResult } from "@t3tools/contracts";
 import type { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
@@ -165,7 +165,7 @@ export function makeKiroMcpActions(input: {
 
 export function nativeHistorySyncMessage(
   result: NativeHistorySyncResult,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (result.status) {
     case "synced":

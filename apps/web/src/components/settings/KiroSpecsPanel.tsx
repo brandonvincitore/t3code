@@ -146,9 +146,7 @@ function KiroSpecsPanelContent(props: {
       readQuery.refresh();
       taskQuery.refresh();
     } else {
-      setSaveError(
-        gt("Could not save this spec file. Check workspace write access and try again."),
-      );
+      setSaveError(gt`Could not save this spec file. Check workspace write access and try again.`);
     }
   };
 
@@ -162,7 +160,7 @@ function KiroSpecsPanelContent(props: {
   };
 
   return (
-    <section aria-label={gt("Kiro Specs")} className="flex flex-col gap-3 text-sm">
+    <section aria-label={gt`Kiro Specs`} className="flex flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="font-medium">
@@ -196,7 +194,7 @@ function KiroSpecsPanelContent(props: {
         </p>
       ) : (
         <>
-          <div className="flex flex-wrap gap-1.5" aria-label={gt("Kiro specs")}>
+          <div className="flex flex-wrap gap-1.5" aria-label={gt`Kiro specs`}>
             {specs.map((name) => (
               <Button
                 key={name}
@@ -218,8 +216,8 @@ function KiroSpecsPanelContent(props: {
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>
                 {kind === "bugfix"
-                  ? gt("Bugfix spec")
-                  : gt("Feature spec (including Quick Spec artifacts)")}
+                  ? gt`Bugfix spec`
+                  : gt`Feature spec (including Quick Spec artifacts)`}
               </span>
               <span aria-hidden="true">·</span>
               {taskProgress.total > 0 ? (
@@ -243,7 +241,7 @@ function KiroSpecsPanelContent(props: {
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap gap-1.5" aria-label={gt("Spec phase and document")}>
+              <div className="flex flex-wrap gap-1.5" aria-label={gt`Spec phase and document`}>
                 {documents.map((entry) => (
                   <Button
                     key={entry.id}
@@ -287,7 +285,7 @@ function KiroSpecsPanelContent(props: {
                             disabled={!canWrite || saving}
                             onClick={() => void save()}
                           >
-                            {saving ? gt("Saving…") : gt("Save")}
+                            {saving ? gt`Saving…` : gt`Save`}
                           </Button>
                         </>
                       ) : (
@@ -323,7 +321,7 @@ function KiroSpecsPanelContent(props: {
                     </p>
                   ) : isEditing ? (
                     <Textarea
-                      aria-label={gt("Edit {fileName}", { fileName: document.fileName })}
+                      aria-label={gt`Edit ${{ fileName: document.fileName }}`}
                       value={draft}
                       onChange={(event) => setDraft(event.target.value)}
                       rows={12}

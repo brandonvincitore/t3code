@@ -39,11 +39,11 @@ export function KiroRefinementSection(props: {
   const [panel, setPanel] = useState<Panel | null>(null);
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   const panelLabels = {
-    specs: gt("Specs"),
-    powers: gt("Powers"),
-    memory: gt("Memory"),
-    sessions: gt("Sessions"),
-    mcp: gt("MCP servers"),
+    specs: gt`Specs`,
+    powers: gt`Powers`,
+    memory: gt`Memory`,
+    sessions: gt`Sessions`,
+    mcp: gt`MCP servers`,
   };
   return (
     <View className="gap-3 p-4">
@@ -53,7 +53,7 @@ export function KiroRefinementSection(props: {
       {project ? (
         <>
           <Menu
-            title={gt("Kiro project")}
+            title={gt`Kiro project`}
             actions={projects.map((item) => ({
               id: item.id,
               title: item.title,
@@ -64,7 +64,7 @@ export function KiroRefinementSection(props: {
               if (next) setSelected(next.id);
             }}
           >
-            <ControlPill label={project.title} accessibilityLabel={gt("Choose Kiro project")} />
+            <ControlPill label={project.title} accessibilityLabel={gt`Choose Kiro project`} />
           </Menu>
           <View className="flex-row flex-wrap gap-2">
             {(["specs", "powers", "memory", "sessions", "mcp"] as const).map((item) => (
@@ -173,7 +173,7 @@ function KiroSessionMcp(props: {
   return (
     <View className="gap-3">
       <Menu
-        title={gt("Kiro conversation")}
+        title={gt`Kiro conversation`}
         actions={threads.map((item) => ({
           id: item.id,
           title: item.title,
@@ -184,7 +184,7 @@ function KiroSessionMcp(props: {
           if (next) setSelected(next.id);
         }}
       >
-        <ControlPill label={thread.title} accessibilityLabel={gt("Choose Kiro conversation")} />
+        <ControlPill label={thread.title} accessibilityLabel={gt`Choose Kiro conversation`} />
       </Menu>
       <KiroMcpStatusSection
         key={thread.id}
@@ -282,9 +282,7 @@ function KiroNativeSessions(props: {
       setCursor(result.value.nextCursor);
       setDeletable(result.value.canDelete);
     } else
-      setError(
-        gt("Could not load Kiro sessions. Check the environment's CLI sign-in and refresh."),
-      );
+      setError(gt`Could not load Kiro sessions. Check the environment's CLI sign-in and refresh.`);
   }
   async function importSession(session: AcpRegistrySession) {
     if (busy || !canImport) return;
@@ -310,7 +308,7 @@ function KiroNativeSessions(props: {
     if (!alive.current) return;
     setBusy(false);
     if (result._tag === "Success") open(result.value.threadId);
-    else setError(gt("Could not import the Kiro session. Refresh and try again."));
+    else setError(gt`Could not import the Kiro session. Refresh and try again.`);
   }
   async function syncHistory(session: AcpRegistrySession) {
     if (busy || !canSync || !session.importedThreadId) return;
@@ -329,7 +327,7 @@ function KiroNativeSessions(props: {
     if (!alive.current) return;
     setBusy(false);
     if (result._tag === "Success") setSyncMessage(nativeHistorySyncMessage(result.value, m));
-    else setError(gt("Could not sync native history."));
+    else setError(gt`Could not sync native history.`);
   }
   async function remove(session: AcpRegistrySession) {
     if (busy || !canDelete || session.importedThreadId) return;
@@ -345,16 +343,16 @@ function KiroNativeSessions(props: {
     setBusy(false);
     if (result._tag === "Success")
       setSessions((current) => current.filter((item) => item.sessionId !== session.sessionId));
-    else setError(gt("Could not delete the native session. Refresh and try again."));
+    else setError(gt`Could not delete the native session. Refresh and try again.`);
   }
   function confirmRemove(session: AcpRegistrySession) {
     Alert.alert(
-      gt("Delete Kiro session?"),
-      gt("This removes its native Kiro history from this environment."),
+      gt`Delete Kiro session?`,
+      gt`This removes its native Kiro history from this environment.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: () => {
             void remove(session);
@@ -369,7 +367,7 @@ function KiroNativeSessions(props: {
         <T>Native Kiro sessions</T>
       </Text>
       <Button
-        label={gt("Refresh")}
+        label={gt`Refresh`}
         disabled={busy}
         onPress={() => {
           void load();
@@ -377,13 +375,13 @@ function KiroNativeSessions(props: {
       />
       {sessions.map((session) => (
         <View key={session.sessionId} className="gap-2 border-b border-border pb-3">
-          <Text className="text-foreground">{session.title ?? gt("Kiro session")}</Text>
+          <Text className="text-foreground">{session.title ?? gt`Kiro session`}</Text>
           <View className="flex-row gap-2">
             <Button
               label={
                 session.importedThreadId && !session.nativeHistoryPending
-                  ? gt("Open", { $context: "verb, opens a conversation" })
-                  : gt("Import", { $context: "verb, imports a Kiro session" })
+                  ? gt({ context: "verb, opens a conversation" })`Open`
+                  : gt({ context: "verb, imports a Kiro session" })`Import`
               }
               disabled={busy || !canImport}
               onPress={() => {
@@ -392,7 +390,7 @@ function KiroNativeSessions(props: {
             />
             {session.importedThreadId ? (
               <Button
-                label={busy ? gt("Checking / syncing") : gt("Sync from Kiro")}
+                label={busy ? gt`Checking / syncing` : gt`Sync from Kiro`}
                 disabled={busy || !canSync}
                 onPress={() => {
                   void syncHistory(session);
@@ -401,7 +399,7 @@ function KiroNativeSessions(props: {
             ) : null}
             {deletable && !session.importedThreadId ? (
               <Button
-                label={gt("Delete")}
+                label={gt`Delete`}
                 disabled={busy || !canDelete}
                 onPress={() => {
                   confirmRemove(session);
@@ -413,7 +411,7 @@ function KiroNativeSessions(props: {
       ))}
       {cursor ? (
         <Button
-          label={gt("Load more")}
+          label={gt`Load more`}
           disabled={busy}
           onPress={() => {
             void load(cursor);

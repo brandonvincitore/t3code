@@ -35,7 +35,7 @@ export function KiroPowersPanel({
         await refresh();
       }
     } catch {
-      setError(gt("Could not complete the Powers operation. Refresh and try again."));
+      setError(gt`Could not complete the Powers operation. Refresh and try again.`);
     }
     setPending(null);
   }
@@ -45,11 +45,11 @@ export function KiroPowersPanel({
         <T>Kiro Powers</T>
       </AppText>
       <Button
-        label={gt("Refresh")}
+        label={gt`Refresh`}
         size="compact"
         disabled={pending !== null}
         onPress={() => {
-          void run(gt("Refreshing Powers…"), refresh);
+          void run(gt`Refreshing Powers…`, refresh);
         }}
       />
       {!state.reported ? (
@@ -70,27 +70,23 @@ export function KiroPowersPanel({
             />
             {inspected === power.name ? (
               <View className="gap-1">
-                <AppText>{power.description || gt("No description provided.")}</AppText>
+                <AppText>{power.description || gt`No description provided.`}</AppText>
                 <AppText>
                   {power.scope === "workspace"
-                    ? gt("Project Power")
+                    ? gt`Project Power`
                     : power.canRemove
-                      ? gt("Installed in this Kiro environment")
-                      : gt("Managed by Kiro configuration")}
+                      ? gt`Installed in this Kiro environment`
+                      : gt`Managed by Kiro configuration`}
                 </AppText>
               </View>
             ) : null}
             {power.canRemove ? (
               <Button
-                label={gt("Remove")}
+                label={gt`Remove`}
                 size="compact"
                 disabled={!canManage || pending !== null}
                 onPress={() => {
-                  void run(
-                    gt("Removing {name}…", { name: power.name }),
-                    () => remove(power.name),
-                    true,
-                  );
+                  void run(gt`Removing ${{ name: power.name }}…`, () => remove(power.name), true);
                 }}
               />
             ) : null}
@@ -101,20 +97,20 @@ export function KiroPowersPanel({
         <T>Catalog name or absolute path on the Kiro environment</T>
       </AppText>
       <AppTextInput
-        accessibilityLabel={gt("Power catalog name or absolute path")}
+        accessibilityLabel={gt`Power catalog name or absolute path`}
         value={target}
         onChangeText={setTarget}
         editable={canManage && state.canInstall && pending === null}
         autoCapitalize="none"
         autoCorrect={false}
-        placeholder={gt("Power name or {path}", { path: "/path/to/power" })}
+        placeholder={gt`Power name or ${{ path: "/path/to/power" }}`}
       />
       <Button
-        label={gt("Install Power")}
+        label={gt`Install Power`}
         size="compact"
         disabled={!canManage || !state.canInstall || !target.trim() || pending !== null}
         onPress={() => {
-          void run(gt("Installing Power…"), () => install(target.trim()), true);
+          void run(gt`Installing Power…`, () => install(target.trim()), true);
         }}
       />
       {!state.canInstall && state.reported ? (

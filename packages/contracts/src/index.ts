@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
@@ -80,8 +81,7 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./kiroMcp.ts";
-
 export * from "./kiroMemory.ts";
 export * from "./kiroPowers.ts";
-
 export * from "./nativeHistory.ts";
+export * from "./readAloud.ts";

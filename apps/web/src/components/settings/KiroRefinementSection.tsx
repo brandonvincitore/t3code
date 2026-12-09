@@ -29,7 +29,7 @@ export function KiroRefinementSection(props: {
   const [panel, setPanel] = useState<"specs" | "powers" | "memory" | null>(null);
   const project = props.projects.find((item) => item.id === selected) ?? props.projects[0];
   return (
-    <SettingsSection title={gt("Kiro workspace")}>
+    <SettingsSection title={gt`Kiro workspace`}>
       <div className="flex flex-col gap-3 px-3 py-3 sm:px-4">
         {project ? (
           <>
@@ -40,7 +40,7 @@ export function KiroRefinementSection(props: {
                 if (next) setSelected(next.id);
               }}
             >
-              <SelectTrigger aria-label={gt("Kiro project")}>
+              <SelectTrigger aria-label={gt`Kiro project`}>
                 <SelectValue>{project.title}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -59,7 +59,7 @@ export function KiroRefinementSection(props: {
                   size="sm"
                   onClick={() => setPanel(panel === item ? null : item)}
                 >
-                  {item === "specs" ? gt("Specs") : item === "powers" ? gt("Powers") : gt("Memory")}
+                  {item === "specs" ? gt`Specs` : item === "powers" ? gt`Powers` : gt`Memory`}
                 </Button>
               ))}
             </div>

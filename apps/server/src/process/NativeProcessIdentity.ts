@@ -7,7 +7,9 @@ import * as ResourceMonitorBinary from "../resourceTelemetry/ResourceMonitorBina
 import { probeProcessIdentity } from "./processIdentityProtocol.ts";
 
 export const make = Effect.fn("NativeProcessIdentity.make")(function* () {
-  const binary = yield* ResourceMonitorBinary.make();
+  const binary = yield* Effect.service(ResourceMonitorBinary.ResourceMonitorBinary).pipe(
+    Effect.provide(ResourceMonitorBinary.layer),
+  );
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const probe = Effect.fn("NativeProcessIdentity.readStrict")(function* (pid: number) {

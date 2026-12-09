@@ -320,7 +320,7 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   if (id === null || id === undefined) {
     throw new ProviderAdapter.ProviderAdapterProtocolError({
       driver: CursorAgentSdk.CURSOR_PROVIDER,
-      detail: `Provider thread ${providerThread.id} is missing its Cursor agent id.`,
+      detail: `Provider thread ${providerThread.id} is missing its Grok Build agent id.`,
     });
   }
   return id;
@@ -386,7 +386,7 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
   },
 ) {
   override get message(): string {
-    return `Cursor cannot run the model "${this.model}". Cursor only runs models from your Cursor account. Choose one of those, or use OpenCode for OpenRouter and other API-key models.`;
+    return `Grok Build cannot run the model "${this.model}". Choose a model available in your Grok Build account, or use OpenCode for OpenRouter and other API-key models.`;
   }
 }
 
@@ -395,13 +395,13 @@ function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
   return [
     ...(servers.includes(T3_MCP_SERVER)
       ? [
-          "Your Cursor team's MCP policy blocks T3 Code's MCP server, so Cursor runs in this thread without T3 Code tools such as delegation, thread tools, and device control. A Cursor team admin can allow the t3-code server.",
+          "Your Grok Build team's MCP policy blocks T3 Code's MCP server, so Grok Build runs in this thread without T3 Code tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t3-code server.",
         ]
       : []),
     ...(others.length === 0
       ? []
       : [
-          `Your Cursor team's MCP policy blocks ${others.join(", ")}, so Cursor runs without ${others.length === 1 ? "that server" : "those servers"}.`,
+          `Your Grok Build team's MCP policy blocks ${others.join(", ")}, so Grok Build runs without ${others.length === 1 ? "that server" : "those servers"}.`,
         ]),
   ].join("\n\n");
 }
@@ -736,7 +736,7 @@ function nestedLsDirectory(rawNode: unknown): CursorLsDirectoryNode {
   };
 }
 
-export function nestedToolCallFromEnvelope(
+function nestedToolCallFromEnvelope(
   envelope: Record<string, unknown>,
 ): { readonly callId: string; readonly toolCall: ToolCall } | undefined {
   const callId = typeof envelope.toolCallId === "string" ? envelope.toolCallId : undefined;
@@ -1054,7 +1054,7 @@ interface ActiveCursorTurn {
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  "To wait for a background shell you started (tests, a build), call `t3_background_wait` with its shell ID or pid before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.";
+  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
@@ -1146,6 +1146,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly agent: string;
           readonly orchestration: boolean;
           readonly device: boolean;
+          readonly browser: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -1173,6 +1174,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly command: string;
             readonly stop: () => void;
             awaited: boolean;
+            needsUserAction: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1201,6 +1203,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       ? {}
                       : { description: shell.command.trim() }),
                     ...(shell.awaited ? { awaited: true as const } : {}),
+                    ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
                   },
                 ]
               : [],
@@ -1277,6 +1280,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               command: shell.command,
               stop: shell.stop,
               awaited: false,
+              needsUserAction: false,
             });
             return yield* publishBackgroundShells(providerThreadId);
           }
@@ -2576,6 +2580,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   agent: context.run.agentId,
                   orchestration: false,
                   device: false,
+                  browser: false,
                   backgroundWait: false,
                   runtime: undefined,
                 });
@@ -2905,7 +2910,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             !(yield* Ref.getAndSet(warnedUnsupportedSandbox, true))
           ) {
             yield* Effect.logWarning(
-              "Cursor cannot sandbox the filesystem on Windows; this thread runs without filesystem isolation.",
+              "Grok Build cannot sandbox the filesystem on Windows; this thread runs without filesystem isolation.",
             );
           }
           if (openInput.reportLaunch === true) {
@@ -2975,9 +2980,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
+          hasBrowserTools: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
+            readonly browser: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
@@ -2999,8 +3006,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }),
             hasT3Mcp: mcpServers?.[T3_MCP_SERVER] !== undefined,
             hasDeviceTools,
+            hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
+            browserInstructionsDelivered: delivered.browser,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3040,7 +3049,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (userText.length === 0 && images.length === 0) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CursorAgentSdk.CURSOR_PROVIDER,
-              detail: "Cursor turn requires non-empty text or attachments.",
+              detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
           const runtimeInstructions = buildRuntimeInstructions({
@@ -3072,7 +3081,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             if (current !== null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CursorAgentSdk.CURSOR_PROVIDER,
-                detail: `Cursor provider turn ${current.providerTurnId} is still active.`,
+                detail: `Grok Build provider turn ${current.providerTurnId} is still active.`,
                 reason: "previous_turn_active",
               });
             }
@@ -3096,6 +3105,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 : {
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
+                    browser: false,
                     backgroundWait: false,
                     runtime: undefined,
                   };
@@ -3137,6 +3147,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const hasDeviceTools =
                 mcpServers?.[T3_MCP_SERVER] !== undefined &&
                 mcpSession?.capabilities?.has("device") === true;
+              const hasBrowserTools =
+                mcpServers?.[T3_MCP_SERVER] !== undefined &&
+                mcpSession?.capabilities?.has("preview") === true;
               // A replay resends the stopped request as written, T3 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3158,6 +3171,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         turnInput,
                         mcpServers,
                         hasDeviceTools,
+                        hasBrowserTools,
                         delivered,
                         dropped?.text,
                       );
@@ -3201,6 +3215,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 sdkRun,
                 mcpServers,
                 hasDeviceTools,
+                hasBrowserTools,
                 message,
                 prompt,
                 runtimeInstructions,
@@ -3214,6 +3229,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               sdkRun,
               mcpServers,
               hasDeviceTools,
+              hasBrowserTools,
               message,
               prompt,
               runtimeInstructions,
@@ -3255,6 +3271,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   !compacted &&
                   (delivered.orchestration || mcpServers?.[T3_MCP_SERVER] !== undefined),
                 device: !compacted && hasDeviceTools,
+                browser: !compacted && hasBrowserTools,
                 backgroundWait:
                   !compacted &&
                   (delivered.backgroundWait || mcpServers?.[T3_MCP_SERVER] !== undefined),
@@ -3594,7 +3611,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: `Cursor provider turn ${turnInput.providerTurnId} is not active.`,
+                  detail: `Grok Build provider turn ${turnInput.providerTurnId} is not active.`,
                 });
               }
               // The live run already has the runtime instructions from startTurn.
@@ -3610,7 +3627,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               if (text.trim().length === 0) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Cursor steer requires non-empty text.",
+                  detail: "Grok Build steer requires non-empty text.",
                 });
               }
               const outcome =
@@ -3623,7 +3640,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               if (context.interrupted) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Cursor steer was interrupted before the run could take it.",
+                  detail: "Grok Build steer was interrupted before the run could take it.",
                 });
               }
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
@@ -3650,6 +3667,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             providerThread,
             taskIds,
             awaited,
+            needsUserAction,
           }) {
             // Cursor shows the agent a shell's id and its pid; either names it.
             const matched = [...new Set(taskIds)].filter((taskId) => {
@@ -3660,6 +3678,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 );
               if (shell?.providerThreadId !== providerThread.id) return false;
               shell.awaited = awaited;
+              shell.needsUserAction = awaited && needsUserAction === true;
               return true;
             });
             if (matched.length > 0) yield* publishBackgroundShells(providerThread.id);
@@ -3682,7 +3701,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               if (context?.providerTurnId !== turnInput.providerTurnId) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: `Cursor provider turn ${turnInput.providerTurnId} is not active.`,
+                  detail: `Grok Build provider turn ${turnInput.providerTurnId} is not active.`,
                 });
               }
               context.interrupted = true;
@@ -3798,7 +3817,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               if (current !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: `Cannot roll back Cursor provider thread ${rollbackInput.providerThread.id} while turn ${current.providerTurnId} is active.`,
+                  detail: `Cannot roll back Grok Build provider thread ${rollbackInput.providerThread.id} while turn ${current.providerTurnId} is active.`,
                 });
               }
               const threadId = rollbackInput.providerThread.appThreadId ?? input.threadId;
@@ -3810,6 +3829,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     agent,
                     orchestration: false,
                     device: false,
+                    browser: false,
                     backgroundWait: false,
                     runtime: undefined,
                   }),
@@ -3824,7 +3844,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 if (keptRunId == null) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CursorAgentSdk.CURSOR_PROVIDER,
-                    detail: `Provider turn ${target.providerTurn.id} has no Cursor run id.`,
+                    detail: `Provider turn ${target.providerTurn.id} has no Grok Build run id.`,
                   });
                 }
                 const agent = yield* openAgent({

@@ -5,8 +5,8 @@ import {
   type UsageSource,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { plural, part, mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { sourceIdentity } from "./usageMerge.ts";
 
@@ -88,21 +88,14 @@ export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), "currency").format(value);
 }
 
-export function formatCredits(
-  value: number,
-  locale?: string,
-  resolve: MFunctionType = mFallback,
-): string {
+export function formatCredits(value: number, locale?: string, resolve: M = mFallback): string {
   const formatter = numberFormatter(formatLocale(locale), "credits");
   if (value > 0 && value < 0.01) {
-    return resolve(msg("<{amount} credits", { amount: formatter.format(0.01) }));
+    return resolve(msg`<${{ amount: formatter.format(0.01) }} credits`);
   }
   const amount = formatter.format(value);
   return resolve(
-    msg("{count, plural, one {{amount} credit} other {{amount} credits}}", {
-      amount,
-      count: value,
-    }),
+    msg`${plural({ count: value }, { one: part`${{ amount }} credit`, other: part`${{ amount }} credits` })}`,
   );
 }
 
@@ -113,14 +106,14 @@ export function formatCreditUsage(
     readonly creditsUnavailableRecords?: number;
   },
   locale?: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const unavailable = totals.creditsUnavailableRecords ?? 0;
   if (unavailable > 0 && unavailable >= totals.records) {
     return resolve(msg("Credits unavailable"));
   }
   const amount = formatCredits(totals.credits, locale, resolve);
-  return unavailable > 0 ? resolve(msg("{amount} observed", { amount })) : amount;
+  return unavailable > 0 ? resolve(msg`${{ amount }} observed`) : amount;
 }
 
 /** Credit-metered usage has no token count or dollar cost to show. */
@@ -142,7 +135,7 @@ export function formatCount(value: number, locale?: string): string {
 
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
-export function formatTokens(value: number): string {
+export function formatTokens(value: number, locale?: string): string {
   if (Math.abs(Math.round(value)) < 1e3) return INTEGER.format(Math.round(value));
   let scaled = value / 1e3;
   let unit = 0;
@@ -151,23 +144,59 @@ export function formatTokens(value: number): string {
     scaled /= 1e3;
     unit += 1;
   }
-  return `${trim(scaled)}${TOKEN_SUFFIXES[unit]}`;
+  return `${trim(scaled, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
 }
 
-function trim(value: number): string {
+const tokenFormatters = new Map<string, Intl.NumberFormat>();
+
+function tokenFormatter(locale: string, digits: number): Intl.NumberFormat {
+  const key = `${locale}:${digits}`;
+  let formatter = tokenFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: false,
+    });
+    tokenFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+function trim(value: number, locale = "en-US"): string {
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  return value.toFixed(digits).replace(/\.0+$/, "");
+  const fixed = value.toFixed(digits).replace(/\.0+$/, "");
+  if (locale === "en-US") return fixed;
+  return tokenFormatter(locale, fixed.includes(".") ? digits : 0).format(Number(fixed));
 }
 
-export function formatPercent(share: number, digits = 1): string {
+const percentFormatters = new Map<string, Intl.NumberFormat>();
+
+function percentFormatter(locale: string, digits: number): Intl.NumberFormat {
+  const key = `${locale}:${digits}`;
+  let formatter = percentFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "percent",
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    percentFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+export function formatPercent(share: number, digits = 1, locale?: string): string {
+  const format = (percent: number) =>
+    percentFormatter(formatLocale(locale), digits).format(Number(percent.toFixed(digits)) / 100);
   const percent = share * 100;
   const smallest = 10 ** -digits;
-  if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
+  if (percent > 0 && percent < smallest) return `<${format(smallest)}`;
   // A share short of the whole must not round up to 100%, as a nonzero one must not read 0%.
   const largest = 100 - smallest;
-  if (percent < 100 && percent > largest) return `>${largest.toFixed(digits)}%`;
-  return `${percent.toFixed(digits)}%`;
+  if (percent < 100 && percent > largest) return `>${format(largest)}`;
+  return format(percent);
 }
 
 export function formatDayShort(day: string, locale?: string): string {

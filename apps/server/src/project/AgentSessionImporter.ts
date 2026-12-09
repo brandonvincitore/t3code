@@ -567,9 +567,6 @@ const make = Effect.gen(function* () {
       if (metadata?.enabled === false) return result("unavailable", "unavailable");
       const reader = adapter.value.nativeHistory;
       const capture = yield* reader.capture({ cwd, nativeId });
-      const verified = yield* reader.capture({ cwd, nativeId });
-      if (capture.identity !== verified.identity || capture.source !== verified.source)
-        return result("busy", "source_changed");
       return yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
@@ -603,7 +600,11 @@ const make = Effect.gen(function* () {
             (active.pendingBackgroundTasks?.length ?? 0) > 0
           )
             return result("busy", "thread_busy");
-          const plan = reconcileNativeHistory(capture, current, active);
+          // A native writer can take its lease while this sync waits for the T3 thread lock.
+          const verified = yield* reader.capture({ cwd, nativeId });
+          if (capture.identity !== verified.identity || capture.source !== verified.source)
+            return result("busy", "source_changed");
+          const plan = reconcileNativeHistory(verified, current, active);
           if (plan.status !== "ready") return result(plan.status, plan.reason);
           if (input.checkOnly)
             return result(

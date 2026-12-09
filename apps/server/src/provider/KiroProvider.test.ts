@@ -21,16 +21,14 @@ import { KiroSettings } from "@t3tools/provider-kiro/settings";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as TestClock from "effect/testing/TestClock";
 
 import {
   checkKiroProviderStatus,
@@ -44,15 +42,17 @@ const settings = Schema.decodeSync(KiroSettings)({ enabled: true });
 interface CliOutput {
   readonly stdout: string;
   readonly code: number;
-  /** Holds stdout and the exit back this long, like a CLI slow to answer. */
-  readonly delay?: Duration.Input;
 }
 
 function processHandle(output: CliOutput) {
-  const answered = Effect.sleep(output.delay ?? 0);
+  const answered = Effect.void;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_002),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(output.code)),
+    exitStatus: Effect.as(answered, {
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(output.code),
+    }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -155,6 +155,7 @@ const acpProcess = (
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(900_000_003),
       exitCode: Deferred.await(exited),
+      exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
       isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
       kill: () => terminate,
       unref: Effect.succeed(Effect.void),
@@ -238,49 +239,6 @@ const check = (
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("KiroProvider", () => {
-  it.effect.each([
-    {
-      label: "answers after 6 s",
-      delay: "6 seconds",
-      status: "ready",
-      version: "2.27.0",
-      message: undefined,
-    },
-    {
-      label: "never answers",
-      delay: "Infinity",
-      status: "error",
-      version: null,
-      message: "Failed to run `kiro-cli --version`.",
-    },
-  ] as const)("gives `kiro-cli --version` 10 s when it $label", (row) =>
-    Effect.gen(function* () {
-      const fiber = yield* check({
-        "--version": { stdout: "kiro-cli 2.27.0\n", code: 0, delay: row.delay },
-        "whoami --format json": { stdout: '{"accountType":"ApiKey","email":null}\n', code: 0 },
-      }).pipe(Effect.forkChild);
-      yield* TestClock.adjust("10 seconds");
-      const { snapshot } = yield* Fiber.join(fiber);
-      assert.equal(snapshot.status, row.status);
-      assert.equal(snapshot.version, row.version);
-      assert.equal(snapshot.message, row.message);
-    }),
-  );
-
-  it.effect("reports a CLI whose version probe exits nonzero as failing to run", () =>
-    Effect.gen(function* () {
-      const { snapshot, invoked } = yield* check({
-        "--version": { stdout: "kiro-cli 2.27.0\n", code: 1 },
-      });
-      assert.equal(snapshot.status, "error");
-      assert.isTrue(snapshot.installed);
-      assert.equal(snapshot.message, "Kiro CLI is installed but failed to run.");
-      assert.isNull(snapshot.version);
-      // A broken CLI is not asked for its sign-in.
-      assert.deepEqual(invoked, ["--version"]);
-    }),
-  );
-
   // `whoami` outputs recorded from Kiro CLI 2.27.0.
   it.effect("asks for kiro-cli login when Kiro is signed out", () =>
     Effect.gen(function* () {

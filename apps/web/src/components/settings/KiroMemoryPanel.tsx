@@ -22,7 +22,7 @@ export function KiroMemoryPanel({
   const disabled = !canManage || memory.pending !== null;
   const draft = memory.draft;
   return (
-    <section aria-label={gt("Kiro memory")} className="flex flex-col gap-4 text-sm">
+    <section aria-label={gt`Kiro memory`} className="flex flex-col gap-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">
           <T>Kiro memory</T>
@@ -73,11 +73,11 @@ export function KiroMemoryPanel({
             disabled={disabled}
             onValueChange={(value) => memory.setScopeFilter(value ?? "")}
           >
-            <SelectTrigger aria-label={gt("Filter memory scope")}>
+            <SelectTrigger aria-label={gt`Filter memory scope`}>
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="">{gt("All scopes")}</SelectItem>
+              <SelectItem value="">{gt`All scopes`}</SelectItem>
               {Object.keys(memory.page?.counts.byScope ?? {}).map((scope) => (
                 <SelectItem key={scope} value={scope}>
                   {scope}
@@ -94,11 +94,8 @@ export function KiroMemoryPanel({
         <div className="flex flex-wrap items-center gap-2">
           <span>
             {memory.syncStatus.reason
-              ? gt("Memory sync: {state} ({reason})", {
-                  state: memory.syncStatus.state,
-                  reason: memory.syncStatus.reason,
-                })
-              : gt("Memory sync: {state}", { state: memory.syncStatus.state })}
+              ? gt`Memory sync: ${{ state: memory.syncStatus.state }} (${{ reason: memory.syncStatus.reason }})`
+              : gt`Memory sync: ${{ state: memory.syncStatus.state }}`}
           </span>
           <Button
             variant="outline"
@@ -123,12 +120,11 @@ export function KiroMemoryPanel({
                     <Var>{memory.page.total}</Var> memory found.
                   </>
                 }
-                other={
-                  <>
-                    <Var>{memory.page.total}</Var> memories found.
-                  </>
-                }
-              />
+              >
+                <>
+                  <Var>{memory.page.total}</Var> memories found.
+                </>
+              </Plural>
             </T>
           </p>
           {memory.page.memories.map((entry) => (
@@ -185,9 +181,7 @@ export function KiroMemoryPanel({
             void memory.save();
           }}
         >
-          <h4 className="font-medium">
-            {draft.id ? gt("Inspect / edit memory") : gt("Add memory")}
-          </h4>
+          <h4 className="font-medium">{draft.id ? gt`Inspect / edit memory` : gt`Add memory`}</h4>
           <label className="flex flex-col gap-1" htmlFor={`${id}-title`}>
             <T>Title</T>
             <Input
@@ -209,14 +203,14 @@ export function KiroMemoryPanel({
                 memory.change({ memoryType: value });
             }}
           >
-            <SelectTrigger aria-label={gt("Memory type")}>
+            <SelectTrigger aria-label={gt`Memory type`}>
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="SEMANTIC">{gt("Knowledge")}</SelectItem>
-              <SelectItem value="USER_PREFERENCE">{gt("User preference")}</SelectItem>
+              <SelectItem value="SEMANTIC">{gt`Knowledge`}</SelectItem>
+              <SelectItem value="USER_PREFERENCE">{gt`User preference`}</SelectItem>
               {draft.memoryType === "UNKNOWN" ? (
-                <SelectItem value="UNKNOWN">{gt("Unknown native type")}</SelectItem>
+                <SelectItem value="UNKNOWN">{gt`Unknown native type`}</SelectItem>
               ) : null}
             </SelectPopup>
           </Select>
@@ -269,7 +263,7 @@ export function KiroMemoryPanel({
                 memory.close();
               }}
             >
-              <T $context="button, closes the memory editor">Close</T>
+              <T context="button, closes the memory editor">Close</T>
             </Button>
             {draft.id ? (
               <Button

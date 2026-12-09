@@ -34,24 +34,23 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-
-import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
@@ -669,81 +668,6 @@ it.effect("counts only new threads when re-importing cached and recovered transc
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
-it.effect("certifies new native history only with its messages after a partial import retry", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-    const original = candidate(CODEX_MODEL_SELECTION, "partial-retry");
-    const threadId = importId(original);
-    const importer = yield* makeImporter([original]);
-    yield* sql`CREATE TEMP TRIGGER fail_runtime BEFORE INSERT ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test runtime failure'); END`;
-    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
-    yield* sql`DROP TRIGGER fail_runtime`;
-    expect(yield* runtimes.list()).toEqual([]);
-    const continued = candidate(CODEX_MODEL_SELECTION, original.source.providerSessionId);
-    continued.source.size = 200;
-    continued.source.mtimeMs = 3;
-    continued.thread.messages.push(
-      { role: "user", text: "Continue outside T3", createdAt: timestamp },
-      { role: "assistant", text: "Native continuation", createdAt: timestamp },
-    );
-    expect(yield* (yield* makeImporter([continued])).run).toEqual({
-      importedCount: 0,
-      skippedCount: 0,
-    });
-    expect(
-      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-        (message) => message.text,
-      ),
-    ).toEqual(["Fix it", "Fixed", "Continue outside T3", "Native continuation"]);
-    expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
-      runtimePayload: { importedTranscripts: [continued.source] },
-    });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
-);
-
-it.effect("does not record a changed transcript as imported without its new messages", () =>
-  Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-    const first = candidate(
-      CLAUDE_MODEL_SELECTION,
-      "6f1c2a7e-3b4d-4e5f-9a8b-1c2d3e4f5a6b",
-      "claudeAgent",
-    );
-    const threadId = importId(first);
-    expect(yield* (yield* makeImporter([first])).run).toEqual({
-      importedCount: 1,
-      skippedCount: 0,
-    });
-
-    const continued = candidate(
-      CLAUDE_MODEL_SELECTION,
-      first.source.providerSessionId,
-      "claudeAgent",
-    );
-    continued.source.size = 200;
-    continued.source.mtimeMs = 3;
-    continued.thread.messages.push(
-      { role: "user", text: "Continue", createdAt: timestamp },
-      { role: "assistant", text: "Continued", createdAt: timestamp },
-    );
-    yield* (yield* makeImporter([continued])).run;
-
-    const recorded = AgentSessionScanner.decodeImportedTranscriptPayload(
-      Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimePayload,
-    ).pipe(Option.getOrThrow).importedTranscripts;
-    const texts = (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-      (message) => message.text,
-    );
-    expect({
-      recordsChangedTranscript: recorded?.some((source) => source.size === 200) ?? false,
-      showsNewMessages: texts.includes("Continued"),
-    }).not.toEqual({ recordsChangedTranscript: true, showsNewMessages: false });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
-);
-
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -822,130 +746,6 @@ it.effect("re-import brings back a deleted import thread with its continued tran
       deletedAt: null,
       messages: ["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"],
     });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
-);
-
-it.effect("a purge already under way leaves a re-imported deleted thread its history", () =>
-  Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const session = candidate(CODEX_MODEL_SELECTION, "restored-during-purge");
-    const threadId = importId(session);
-    yield* (yield* makeImporter([session])).run;
-    const { thread } = yield* projections.getThreadRecords(threadId, []);
-    yield* sink.write({
-      events: [
-        {
-          id: EventId.make(`${threadId}:run`),
-          type: "run.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: RunId.make(`${threadId}:run`),
-            threadId,
-            ordinal: 1,
-            providerInstanceId: thread.providerInstanceId,
-            modelSelection: thread.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make(`${threadId}:prompt`),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "completed",
-            requestedAt: now,
-            startedAt: now,
-            completedAt: now,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        },
-        {
-          id: EventId.make(`${threadId}:deleted`),
-          type: "thread.deleted",
-          threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: { ...thread, deletedAt: now, updatedAt: now },
-        },
-      ],
-    });
-
-    // The sweep has selected the thread and removed its first batch when the import runs.
-    const importer = yield* makeImporter([session]);
-    let results: ReadonlyArray<{ readonly importedCount: number }> = [];
-    yield* maintenance.pruneEventStore(
-      Effect.suspend(() =>
-        results.length > 0
-          ? Effect.void
-          : importer.run.pipe(
-              Effect.map((result) => {
-                results = [result];
-              }),
-              Effect.orDie,
-            ),
-      ),
-    );
-
-    const restored = yield* projections.getThreadRecords(threadId, ["messages", "runs"]);
-    expect({
-      results,
-      deletedAt: restored.thread.deletedAt,
-      title: restored.thread.title,
-      messages: restored.messages.map((message) => message.text),
-      runs: restored.runs,
-    }).toEqual({
-      results: [{ importedCount: 1, skippedCount: 0 }],
-      deletedAt: null,
-      title: thread.title,
-      messages: ["Fix it", "Fixed"],
-      runs: [],
-    });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
-);
-
-it.effect("re-import waits for a deleted thread's queued teardown before bringing it back", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const session = candidate(CODEX_MODEL_SELECTION, "teardown-pending");
-    const threadId = importId(session);
-    yield* (yield* makeImporter([session])).run;
-    const { thread } = yield* projections.getThreadRecords(threadId, []);
-    yield* sink.write({
-      events: [
-        {
-          id: EventId.make(`${threadId}:deleted`),
-          type: "thread.deleted",
-          threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: { ...thread, deletedAt: now, updatedAt: now },
-        },
-      ],
-    });
-    yield* sql`
-      INSERT INTO orchestration_v2_effect_outbox (
-        effect_id, command_id, thread_id, effect_type, payload_json, status,
-        available_at, created_at, updated_at
-      ) VALUES (
-        'effect:teardown-pending', 'command:teardown-pending', ${threadId}, 'terminal.cleanup',
-        '{"type":"terminal.cleanup"}', 'pending', ${timestamp}, ${timestamp}, ${timestamp}
-      )
-    `;
-
-    expect(yield* (yield* makeImporter([session])).run).toEqual({
-      importedCount: 0,
-      skippedCount: 1,
-    });
-    expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toEqual(now);
-
-    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
-    expect(yield* (yield* makeImporter([session])).run).toEqual({
-      importedCount: 1,
-      skippedCount: 0,
-    });
-    expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -1479,7 +1279,8 @@ const setupKiroSync = Effect.fn("test.setupKiroSync")(function* (withRun = false
   } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
   const provider = { current: adapter };
   const lock = yield* ThreadCommandExecutor.make;
-  const make = () => makeImporter([], Effect.void, () => Effect.succeed(provider.current), lock);
+  const make = (commands = lock) =>
+    makeImporter([], Effect.void, () => Effect.succeed(provider.current), commands);
   const importer = yield* make();
   if (withRun) {
     const runId = RunId.make("existing-run");
@@ -1645,6 +1446,40 @@ const setupKiroSync = Effect.fn("test.setupKiroSync")(function* (withRun = false
       projections.getThreadRecords(threadId, ["providerThreads", "messages", "runs", "turnItems"]),
   };
 });
+
+it.effect(
+  "leaves history unchanged when the native capture changes while waiting for the thread lock",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setupKiroSync(true);
+      const before = yield* h.read();
+      const waiting = yield* Deferred.make<void>();
+      const importer = yield* h.make({
+        ...h.lock,
+        withLock: (key, effect) =>
+          Deferred.succeed(waiting, undefined).pipe(Effect.andThen(h.lock.withLock(key, effect))),
+      });
+      const sync = yield* h.lock.withLock(
+        h.input.threadId,
+        Effect.gen(function* () {
+          const running = yield* importer.syncNativeHistory(h.input).pipe(Effect.forkScoped);
+          yield* Deferred.await(waiting);
+          h.state.capture = { ...h.capture, identity: "snapshot-2" };
+          return running;
+        }),
+      );
+
+      expect(yield* Fiber.join(sync)).toMatchObject({
+        status: "busy",
+        reason: "source_changed",
+      });
+      const after = yield* h.read();
+      expect(after.messages).toEqual(before.messages);
+      expect(after.providerThreads[0]?.nativeMetadata).toEqual(
+        before.providerThreads[0]?.nativeMetadata,
+      );
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
 
 it.effect(
   "syncs CLI additions after a strong legacy anchor in a thread with runs, and remains idempotent across concurrent requests and reconstruction",

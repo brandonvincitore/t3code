@@ -35,12 +35,12 @@ it.live.each(["valid", "legacy", "failed build", "custom target"] as const)(
                 startedAtUpperBoundMs: 1,
                 zombie: false,
               };
+        const code = ChildProcessSpawner.ExitCode(cargo && scenario === "failed build" ? 101 : 0);
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(
-              ChildProcessSpawner.ExitCode(cargo && scenario === "failed build" ? 101 : 0),
-            ),
+            exitCode: Effect.succeed(code),
+            exitStatus: Effect.succeed({ _tag: "Exited", code }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),

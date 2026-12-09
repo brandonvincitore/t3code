@@ -81,7 +81,7 @@ export function KiroMcpPanel({
       if (generation.current === current) setAuthorizationUrl(result.url);
     } catch {
       if (generation.current === current) {
-        setError(gt("Could not start MCP sign-in. Refresh the status and try again."));
+        setError(gt`Could not start MCP sign-in. Refresh the status and try again.`);
         await refresh().catch(() => {});
       }
     }
@@ -99,7 +99,7 @@ export function KiroMcpPanel({
       if (current) await cancelSignIn(current);
       await refresh();
     } catch {
-      setError(gt("The sign-in page was dismissed. Refresh to check the Kiro connection attempt."));
+      setError(gt`The sign-in page was dismissed. Refresh to check the Kiro connection attempt.`);
     }
   }
 
@@ -109,11 +109,11 @@ export function KiroMcpPanel({
     const current = generation.current;
     try {
       await openAuthorizationUrl(url);
-      if (generation.current === current) setFeedback(gt("Sign-in page opened."));
+      if (generation.current === current) setFeedback(gt`Sign-in page opened.`);
     } catch {
       if (generation.current === current)
         setError(
-          gt("Could not open the sign-in page. Copy the sign-in link or try opening it again."),
+          gt`Could not open the sign-in page. Copy the sign-in link or try opening it again.`,
         );
     }
   }
@@ -123,21 +123,21 @@ export function KiroMcpPanel({
     const current = generation.current;
     try {
       await writeTextToClipboard(authorizationUrl, namedClipboardTarget("MCP sign-in link"));
-      if (generation.current === current) setFeedback(gt("Sign-in link copied."));
+      if (generation.current === current) setFeedback(gt`Sign-in link copied.`);
     } catch {
-      if (generation.current === current) setError(gt("Could not copy the sign-in link."));
+      if (generation.current === current) setError(gt`Could not copy the sign-in link.`);
     }
   }
 
   return (
-    <section aria-label={gt("Kiro MCP servers")} className="flex flex-col gap-3 text-sm">
+    <section aria-label={gt`Kiro MCP servers`} className="flex flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-3">
-        <span className="font-medium">{gt("Kiro MCP servers")}</span>
+        <span className="font-medium">{gt`Kiro MCP servers`}</span>
         <Button
           variant="outline"
           size="sm"
           onClick={() => {
-            void refresh().catch(() => setError(gt("Could not refresh MCP status.")));
+            void refresh().catch(() => setError(gt`Could not refresh MCP status.`));
           }}
         >
           <T>Refresh</T>
@@ -158,14 +158,14 @@ export function KiroMcpPanel({
               <span>{server.name}</span>
               <p className="text-muted-foreground">
                 {server.failedAuthorization
-                  ? gt("Authorization needed")
+                  ? gt`Authorization needed`
                   : server.status === "pending"
-                    ? gt("Connecting")
+                    ? gt`Connecting`
                     : server.status === "connected"
-                      ? gt("Connected")
+                      ? gt`Connected`
                       : server.status === "failed"
-                        ? gt("Failed")
-                        : gt("Disabled")}
+                        ? gt`Failed`
+                        : gt`Disabled`}
               </p>
             </div>
             {server.failedAuthorization && server.status === "failed" && status.canSignIn ? (

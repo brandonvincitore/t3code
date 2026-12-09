@@ -63,6 +63,8 @@ Run `t3 policy settings` to list every manageable path from `settings.json` and 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
 
+Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. T3 Code stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting T3 Code if the links are still valid and linked environments are enabled.
+
 Key constraints:
 
 - Lock `worktreeCleanup` together with `storageCleanup` worktree rules.
@@ -114,7 +116,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Other capabilities
 
-- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and independently configured MCP servers remain available. T3 operations that use a linked environment’s MCP connection, including cross-environment thread reads and pairing through a saved peer link, are unavailable while the policy applies. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
+- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and directly configured MCP servers remain available. The Labs MCP gateway for T3-managed server sign-ins also turns off because it uses built-in MCP session credentials. T3 operations that use a linked environment’s MCP connection, including cross-environment thread reads and pairing through a saved peer link, are unavailable while the policy applies. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
 - `scheduledTasks: false` stops timer, manual and webhook runs of scheduled tasks. Existing tasks can still be disabled, edited or deleted.
 - `snapShot: false` turns off desktop SnapShots. Removing the limit restores the user’s saved preference.
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
@@ -125,7 +127,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Providers
 
-- `providers.allowedDrivers`: Whitelist of driver IDs (`codex`, `claudeAgent`, `cursor`, `grok`, `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`).
+- `providers.allowedDrivers`: Allowlist of driver IDs (`codex`, `claudeAgent`, `cursor`, `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`). Use `cursor` for Grok Build. The `grok` ID belongs to the retired ACP integration.
 - `providers.instances`: Sets or locks (`"locked": true`) fields across all instances of a driver (e.g., Bedrock/gateway env vars, `binaryPath`, `launchArgs`). Locking `codex` (or using `maxRuntimeMode`) disables ChatGPT-managed Codex; locking `opencode` disables external `serverUrl`.
 
 - `providers.installs: false` prevents T3 from installing or updating provider software, including ACP Registry agents. Existing provider sign-in stays available. Prepare registry agents before enabling this restriction so T3 can reuse their installed launch metadata.

@@ -135,9 +135,7 @@ function KiroSpecsPanelContent(props: {
       readQuery.refresh();
       tasksQuery.refresh();
     } else {
-      setSaveError(
-        gt("Could not save this spec file. Check workspace write access and try again."),
-      );
+      setSaveError(gt`Could not save this spec file. Check workspace write access and try again.`);
     }
   };
 
@@ -153,7 +151,7 @@ function KiroSpecsPanelContent(props: {
           </AppText>
         </View>
         <Button
-          label={gt("Refresh")}
+          label={gt`Refresh`}
           size="compact"
           onPress={() => {
             rootQuery.refresh();
@@ -244,7 +242,7 @@ function KiroSpecsPanelContent(props: {
                     <View className="flex-row flex-wrap gap-2">
                       {props.onOpenFile ? (
                         <Button
-                          label={gt("Open in Files")}
+                          label={gt`Open in Files`}
                           size="compact"
                           onPress={() => props.onOpenFile?.(document.path)}
                         />
@@ -252,7 +250,7 @@ function KiroSpecsPanelContent(props: {
                       {editing ? (
                         <>
                           <Button
-                            label={gt("Cancel")}
+                            label={gt`Cancel`}
                             size="compact"
                             disabled={saving}
                             onPress={() => {
@@ -261,7 +259,7 @@ function KiroSpecsPanelContent(props: {
                             }}
                           />
                           <Button
-                            label={saving ? gt("Saving…") : gt("Save")}
+                            label={saving ? gt`Saving…` : gt`Save`}
                             size="compact"
                             disabled={!canWrite || saving}
                             onPress={() => void save()}
@@ -269,7 +267,7 @@ function KiroSpecsPanelContent(props: {
                         </>
                       ) : (
                         <Button
-                          label={gt("Edit", { $context: "verb, edits a spec file" })}
+                          label={gt({ context: "verb, edits a spec file" })`Edit`}
                           size="compact"
                           disabled={
                             !canWrite ||
@@ -303,7 +301,7 @@ function KiroSpecsPanelContent(props: {
                     </AppText>
                   ) : editing ? (
                     <TextInput
-                      accessibilityLabel={gt("Edit {fileName}", { fileName: document.fileName })}
+                      accessibilityLabel={gt`Edit ${{ fileName: document.fileName }}`}
                       value={draft}
                       onChangeText={setDraft}
                       multiline
@@ -316,7 +314,7 @@ function KiroSpecsPanelContent(props: {
                   {saveError ? <AppText>{saveError}</AppText> : null}
                   {props.onContinue && specName ? (
                     <Button
-                      label={gt("Continue in Kiro")}
+                      label={gt`Continue in Kiro`}
                       size="compact"
                       disabled={editing}
                       onPress={() =>

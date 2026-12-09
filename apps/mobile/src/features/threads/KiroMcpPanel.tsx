@@ -23,12 +23,12 @@ export function KiroMcpPanel({
         <T>Kiro MCP servers</T>
       </AppText>
       <Button
-        label={gt("Refresh")}
+        label={gt`Refresh`}
         size="compact"
         disabled={!canManage}
         onPress={() => {
           setError(null);
-          void refresh().catch(() => setError(gt("Could not refresh MCP status.")));
+          void refresh().catch(() => setError(gt`Could not refresh MCP status.`));
         }}
       />
       {!status.reported ? (
@@ -44,7 +44,7 @@ export function KiroMcpPanel({
           <View key={server.name} className="gap-1">
             <AppText>{server.name}</AppText>
             <AppText>
-              {server.failedAuthorization ? gt("Authorization needed") : server.status}
+              {server.failedAuthorization ? gt`Authorization needed` : server.status}
             </AppText>
           </View>
         ))

@@ -1,5 +1,6 @@
 import type * as AcpCompat from "./compat.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -576,7 +577,17 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }),
     }).pipe(Effect.asVoid);
 
-  const handleTermination = (classify: () => Effect.Effect<AcpError.AcpError>) =>
+  // A broken pipe can win the race against the exit that explains it; wait briefly on the live clock.
+  const preferProcessExit = Effect.fn("preferProcessExit")(function* (error: AcpError.AcpError) {
+    if (!options.terminationError) return error;
+    return yield* options.terminationError.pipe(
+      Effect.timeoutOption("250 millis"),
+      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+      Effect.map(Option.getOrElse(() => error)),
+    );
+  });
+
+  const handleTermination = (classify: Effect.Effect<AcpError.AcpError>) =>
     Ref.modify(terminationHandled, (handled) => {
       if (handled) {
         return [Effect.void, true] as const;
@@ -585,7 +596,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         Effect.gen(function* () {
           yield* Queue.offer(disconnects, 0);
           yield* Queue.end(rawNotifications);
-          const error = yield* classify();
+          const error = yield* classify;
           yield* Deferred.fail(terminationFailure, error);
           yield* failAllExtPending(error);
           yield* emitClientProtocolError(error);
@@ -860,17 +871,6 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     }
   };
 
-  const classifyInputEnd = Effect.fn("AcpProtocol.classifyInputEnd")(function (
-    fallback: AcpError.AcpError,
-  ) {
-    return options.terminationError === undefined
-      ? Effect.succeed(fallback)
-      : options.terminationError.pipe(
-          Effect.timeoutOption("250 millis"),
-          Effect.map(Option.getOrElse(() => fallback)),
-        );
-  });
-
   // Only acquisition is bounded: ordered callbacks may outlive this grace period.
   const input = Stream.fromPull(
     Stream.toPull(options.stdio.stdin).pipe(
@@ -944,18 +944,19 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
               operation: "read-input-stream",
               cause: error,
             });
-        return handleTermination(() =>
+        return handleTermination(
           Ref.get(outgoingWriterState).pipe(
             Effect.flatMap((state) =>
-              state.terminalError === normalized
-                ? classifyInputEnd(normalized)
+              state.terminalError === normalized ||
+              (Option.isSome(failure) && !isAcpError(failure.value))
+                ? preferProcessExit(normalized)
                 : Effect.succeed(normalized),
             ),
           ),
         );
       },
       onSuccess: () =>
-        handleTermination(() => classifyInputEnd(new AcpError.AcpInputStreamEndedError({}))),
+        handleTermination(preferProcessExit(new AcpError.AcpInputStreamEndedError({}))),
     }),
     Effect.forkScoped,
   );

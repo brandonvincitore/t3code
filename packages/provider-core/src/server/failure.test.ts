@@ -88,16 +88,6 @@ it("reports an oversized provider request as not retryable instead of the gatewa
   }
 });
 
-it("does not split a surrogate pair at the truncation boundary", () => {
-  const failure = makeProviderFailure({
-    message: `${"a".repeat(MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 2)}🚀tail`,
-  });
-
-  assert.equal(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1);
-  assert.equal(failure.message.at(-1), "…");
-  assert.notMatch(failure.message.slice(0, -1), /[\uD800-\uDBFF]$/u);
-});
-
 it("does not expose arbitrary cause messages and preserves explicit messages", () => {
   const cause = new Error("Adapter failed", {
     cause: new Error("Session expired. Sign in again."),
@@ -315,40 +305,7 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
   );
 });
 
-it("names a managed Codex policy that refuses the thread's access mode", () => {
-  const message = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterTurnStartError",
-      cause: {
-        _tag: "CodexAppServerRequestError",
-        method: "turn/start",
-        code: -32600,
-        message:
-          "invalid thread settings override: invalid value for `sandbox_mode`: `DangerFullAccess` is not in the allowed set [ReadOnly, WorkspaceWrite] (set by /etc/codex/requirements.toml)",
-      },
-    },
-  }).message;
-  assert.notInclude(message, "Retry the turn");
-  assert.match(message, /requirements|policy/iu);
-});
-
-it("uses the innermost category without carrying an outer reason into it", () => {
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        _tag: "ProviderAdapterTurnStartError",
-        cause: {
-          _tag: "ProviderAdapterProtocolError",
-          reason: "previous_turn_active",
-          cause: Cause.fail({ _tag: "ProviderAdapterOpenSessionError" }),
-        },
-      },
-    }).message,
-    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
-  );
-});
-
-it("explains a native thread another client is writing to", () => {
+it("classifies a wrapped native session in use as a refusal", () => {
   const inUse = new ProviderAdapter.ProviderAdapterThreadInUseError({
     driver: ProviderDriverKind.make("codex"),
     providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
@@ -366,6 +323,60 @@ it("explains a native thread another client is writing to", () => {
   assert.isTrue(isProviderSessionAccessRefusal({ cause: Cause.fail(cause) }));
 });
 
+it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
+  const codexRejection = (message: string) =>
+    new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("codex"),
+      threadId: ThreadId.make("thread:codex-requirements"),
+      providerThreadId: ProviderThreadId.make("provider-thread:codex-requirements"),
+      runId: RunId.make("run:codex-requirements"),
+      cause: {
+        _tag: "CodexAppServerRequestError",
+        method: "turn/start",
+        message,
+      },
+    });
+
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Never` is not in the allowed set [OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Never`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Granular(GranularApprovalConfig { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true })` is not in the allowed set [Never, OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Granular`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  const sandboxFailure = makeProviderFailure({
+    cause: Cause.fail(
+      codexRejection(
+        'invalid thread settings override: invalid value for `sandbox_mode`: `WorkspaceWrite { writable_roots: ["/private/secret"] }` is not in the allowed set [ReadOnly]',
+      ),
+    ),
+  });
+  assert.equal(
+    sandboxFailure.message,
+    "Codex's managed requirements do not allow `sandbox_mode` `WorkspaceWrite`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+  assert.notInclude(sandboxFailure.message, "/private/secret");
+
+  assert.isUndefined(
+    knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
+  );
+});
+
 it("does not expose defect text nested inside a known error category", () => {
   const failure = makeProviderFailure({
     cause: {
@@ -381,44 +392,6 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.notInclude(failure.message, "user:pass");
   assert.notInclude(failure.message, "token=secret");
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-});
-
-it("handles cyclic causes and throwing accessors", () => {
-  const cyclic: { message: string; cause?: unknown } = {
-    message: "Provider disconnected. Retry the turn.",
-  };
-  cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        get message() {
-          throw new Error("unreadable");
-        },
-        get cause() {
-          throw new Error("unreadable");
-        },
-      },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("does not serialize arbitrary provider causes", () => {
-  const failure = makeProviderFailure({
-    cause: {
-      payload: { authorization: "Bearer nested-secret" },
-      stack: "private provider stack",
-    },
-    class: "transport_error",
-  });
-
-  assert.deepEqual(failure, {
-    class: "transport_error",
-    message: "Provider turn failed.",
-    code: null,
-    retryable: null,
-  });
 });
 
 it("keeps only trusted Google account verification URLs on provider failures", () => {

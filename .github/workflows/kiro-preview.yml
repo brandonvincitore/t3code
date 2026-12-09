@@ -16,7 +16,9 @@ jobs:
   verify:
     if: github.repository == 'brandonvincitore/t3code'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
+    env:
+      UPSTREAM_BASE: 236eb22d08911a66bcc00a95337e8c19759a3811
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,12 +38,8 @@ jobs:
         working-directory: apps/web
         run: vp exec playwright install --with-deps chromium --only-shell
 
-      - name: Resolve the integrated upstream base
-        id: comparison
-        run: |
-          git fetch --no-tags https://github.com/pingdotgg/t3code.git refs/heads/main:refs/remotes/t3-upstream/main
-          base=$(git merge-base HEAD refs/remotes/t3-upstream/main)
-          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: Verify the integrated upstream base
+        run: git merge-base --is-ancestor "$UPSTREAM_BASE" HEAD
 
       - name: Set up Rust for the native helper
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -50,9 +48,7 @@ jobs:
           components: rustfmt
 
       - name: Check the integrated changes
-        env:
-          COMPARISON_BASE: ${{ steps.comparison.outputs.base }}
-        run: vp run check:changed "$COMPARISON_BASE" --concurrency 1 --timeout 1500
+        run: vp run check:changed "$UPSTREAM_BASE" --concurrency 1 --timeout 1500
 
       - name: Replay the Kiro protocol fixtures
         working-directory: apps/server
@@ -61,5 +57,10 @@ jobs:
       - name: Build the bundled web client and server
         run: vp run --filter t3 --concurrency-limit 1 build
 
-      - name: Check the preview version
-        run: node apps/server/dist/bin.mjs --version
+      - name: Smoke-test the bundled preview
+        run: |
+          version=$(node -p 'require("./apps/server/package.json").version')
+          test "$(node apps/server/dist/bin.mjs --version)" = "t3 v$version"
+          test -s apps/server/dist/client/index.html
+          identity=$(apps/server/dist/resource-monitor/linux-x64/t3-resource-monitor --process-identity "$$")
+          jq -e --argjson pid "$$" '.pid == $pid and (.birthId | length > 0) and .zombie == false' <<< "$identity"

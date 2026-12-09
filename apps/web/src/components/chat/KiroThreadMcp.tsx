@@ -75,7 +75,7 @@ function KiroThreadMcpControls(props: {
           setExpanded(!expanded);
           if (!expanded && canManage)
             void refresh().catch(() =>
-              setError(gt("Start a Kiro session in this thread, then refresh MCP status.")),
+              setError(gt`Start a Kiro session in this thread, then refresh MCP status.`),
             );
         }}
       >

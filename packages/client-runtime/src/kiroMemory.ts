@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import {
   KiroMemoryCreate,
   KiroMemoryUpdate,
@@ -44,7 +44,7 @@ const failedMessage = msg(
 export function useKiroMemory(
   actions: KiroMemoryActions,
   canManage: boolean,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   const [page, setPage] = useState<KiroMemoryListResult | null>(null);
   const [syncStatus, setSyncStatus] = useState<KiroMemorySyncStatus | null>(null);
