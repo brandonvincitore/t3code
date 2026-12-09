@@ -673,7 +673,13 @@ it.effect.each([
           return originalWrite(input);
         });
         const originalConsume = sink.consumeProviderEvents;
-        const consumePending: typeof originalConsume = (source, process, after, canBatch) =>
+        const consumePending: typeof originalConsume = (
+          source,
+          process,
+          after,
+          canBatch,
+          priority,
+        ) =>
           originalConsume(
             source.pipe(
               Stream.tap((event) =>
@@ -689,6 +695,7 @@ it.effect.each([
             process,
             after,
             canBatch,
+            priority,
           );
         using _pendingIngestion =
           scenario === "pending-ingestion"
@@ -950,7 +957,8 @@ it.effect.each([
             Effect.forkScoped,
           );
           yield* send("liveness-next");
-          yield* worker.drain(1);
+          yield* worker.drain();
+          assert.isDefined(active, "the next turn must start after the old attempt is retired");
           const next = active!;
           if (ingestionFailure) {
             yield* Queue.offer(events, {
@@ -1412,9 +1420,10 @@ it.effect.each([
             Effect.tap((snapshot) => {
               if (
                 !armed ||
+                args[0] !== threadId ||
                 !args[1].includes("providerTurns") ||
-                !args[1].includes("attempts") ||
-                args[1].includes("providerSessions") ||
+                run.activeAttemptId === null ||
+                !args[2]?.providerTurnAttemptIds?.includes(run.activeAttemptId) ||
                 snapshot.providerTurns.length !== 0
               )
                 return Effect.void;
