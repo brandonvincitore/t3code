@@ -62,23 +62,42 @@ export function kiroSpecKind(documents: readonly KiroSpecDocument[]): KiroSpec["
   return documents.some((document) => document.id === "bugfix") ? "bugfix" : "feature";
 }
 
-export interface KiroTaskProgress {
-  readonly checked: number;
-  readonly total: number;
+interface KiroTask {
+  readonly offset: number;
+  readonly title: string;
+  readonly checked: boolean;
 }
 
-const TASK_CHECKBOX = /^\s*[-*+]\s+\[([ xX])\]\s+\S/;
-
-export function parseKiroTaskProgress(markdown: string): KiroTaskProgress {
+export function parseKiroTasks(markdown: string) {
+  const items: KiroTask[] = [];
   let checked = 0;
-  let total = 0;
-  for (const line of markdown.split(/\r?\n/)) {
-    const match = TASK_CHECKBOX.exec(line);
-    if (match === null) continue;
-    total += 1;
-    if (match[1]?.toLowerCase() === "x") checked += 1;
+  let fence: string | undefined;
+  for (const line of markdown.matchAll(/[^\r\n]+/g)) {
+    const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line[0]);
+    if (marker) {
+      const run = marker[1]!;
+      if (!fence) fence = run;
+      else if (run.startsWith(fence) && !marker[2]!.trim()) fence = undefined;
+      continue;
+    }
+    if (fence) continue;
+    const match = /^([ \t]*[-*+][ \t]+\[)([ xX])\][ \t]+(\S.*)$/.exec(line[0]);
+    if (!match) continue;
+    const done = match[2] !== " ";
+    if (done) checked++;
+    items.push({
+      offset: line.index + match[1]!.length,
+      title: match[3]!.trimEnd(),
+      checked: done,
+    });
   }
-  return { checked, total };
+  return { checked, total: items.length, items };
+}
+
+export function toggleKiroTask(markdown: string, task: KiroTask) {
+  return (
+    markdown.slice(0, task.offset) + (task.checked ? " " : "x") + markdown.slice(task.offset + 1)
+  );
 }
 
 export function buildKiroSpecContinuePrompt(

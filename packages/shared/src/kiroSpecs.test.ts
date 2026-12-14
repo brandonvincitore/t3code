@@ -5,7 +5,8 @@ import {
   discoverKiroSpecDocuments,
   discoverKiroSpecFolders,
   kiroSpecKind,
-  parseKiroTaskProgress,
+  parseKiroTasks,
+  toggleKiroTask,
 } from "./kiroSpecs.ts";
 
 describe("Kiro spec discovery", () => {
@@ -42,11 +43,18 @@ describe("Kiro spec discovery", () => {
     );
     expect(kiroSpecKind(documents)).toBe("bugfix");
     expect(
-      parseKiroTaskProgress(
+      parseKiroTasks(
         "# Tasks\n- [x] Fix the bug\n  - [X] Add a regression test\n- [ ] Verify behavior",
       ),
-    ).toEqual({ checked: 2, total: 3 });
-    expect(parseKiroTaskProgress("No checklist")).toEqual({ checked: 0, total: 0 });
+    ).toMatchObject({ checked: 2, total: 3 });
+    const source = "~~~md\r\n- [ ] Example\r\n~~~\r\n  * [ ] Ship it  \r\n- [X] Done";
+    const tasks = parseKiroTasks(source);
+    expect(tasks).toMatchObject({ checked: 1, total: 2 });
+    expect(tasks.items.map((item) => item.title)).toEqual(["Ship it", "Done"]);
+    const toggled = toggleKiroTask(source, tasks.items[0]!);
+    expect(toggled).toBe(source.replace("[ ] Ship", "[x] Ship"));
+    expect(toggleKiroTask(toggled, parseKiroTasks(toggled).items[0]!)).toBe(source);
+    expect(parseKiroTasks("No checklist")).toEqual({ checked: 0, total: 0, items: [] });
     expect(buildKiroSpecContinuePrompt("regression", "bugfix", documents[0]!)).toContain(
       ".kiro/specs/regression/",
     );

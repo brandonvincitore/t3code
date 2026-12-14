@@ -92,7 +92,7 @@ steps. This branch does not add a separate organization account or administratio
 - Import an existing native CLI session and continue it. Check history recovery after
   reopening a conversation or using Edit from here.
 - Open Specs to read and edit requirements, bugfix notes, designs, and tasks under `.kiro/specs`.
-  Task checkboxes update the native tasks file. These panels do not emulate native spec execution.
+  In Tasks, choose Edit to check off items or change the Markdown. Save writes the changes to `tasks.md`. Cancel discards the draft. These panels do not emulate native spec execution.
 - Open Powers to refresh installed powers or install a catalog name or a server-local directory.
   Removal is available for user-local powers when Kiro permits it.
 - Open Memory to inspect, search, edit, delete, or explicitly synchronize native memories.

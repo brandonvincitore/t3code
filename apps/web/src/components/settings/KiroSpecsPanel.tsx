@@ -5,12 +5,14 @@ import {
   discoverKiroSpecDocuments,
   discoverKiroSpecFolders,
   kiroSpecKind,
-  parseKiroTaskProgress,
+  parseKiroTasks,
+  toggleKiroTask,
   type KiroSpecDocumentId,
 } from "@t3tools/shared/kiroSpecs";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
+import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { projectEnvironment } from "~/state/projects";
@@ -106,17 +108,18 @@ function KiroSpecsPanelContent(props: {
         })
       : null,
   );
-  const taskPath = specDirectoryPath === null ? null : `${specDirectoryPath}/tasks.md`;
-  const taskQuery = useEnvironmentQuery(
-    taskPath
+  const taskPath = documents.find((entry) => entry.id === "tasks")?.path;
+  const otherTaskQuery = useEnvironmentQuery(
+    document?.id !== "tasks" && taskPath
       ? projectEnvironment.readFile({
           environmentId: props.environmentId,
           input: { cwd: props.cwd, relativePath: taskPath, allowMissing: true },
         })
       : null,
   );
+  const taskQuery = document?.id === "tasks" ? readQuery : otherTaskQuery;
   const taskMarkdown = editPath === taskPath ? draft : (taskQuery.data?.contents ?? "");
-  const taskProgress = parseKiroTaskProgress(taskMarkdown);
+  const taskProgress = parseKiroTasks(taskMarkdown);
   const kind = kiroSpecKind(documents);
   const content = readQuery.data?.exists === false ? null : (readQuery.data?.contents ?? null);
   const isEditing = editPath !== null && editPath === document?.path;
@@ -144,7 +147,7 @@ function KiroSpecsPanelContent(props: {
     if (result._tag === "Success") {
       setEditPath(null);
       readQuery.refresh();
-      taskQuery.refresh();
+      otherTaskQuery.refresh();
     } else {
       setSaveError(gt`Could not save this spec file. Check workspace write access and try again.`);
     }
@@ -155,7 +158,7 @@ function KiroSpecsPanelContent(props: {
     kiroQuery.refresh();
     specsQuery.refresh();
     documentsQuery.refresh();
-    taskQuery.refresh();
+    otherTaskQuery.refresh();
     readQuery.refresh();
   };
 
@@ -170,16 +173,19 @@ function KiroSpecsPanelContent(props: {
             <T>Native Kiro artifacts in this project</T>
           </p>
         </div>
-        <Button size="sm" variant="outline" onClick={refresh}>
+        <Button size="sm" variant="outline" onClick={refresh} disabled={isEditing}>
           <T>Refresh</T>
         </Button>
       </div>
 
-      {workspaceQuery.error ? (
+      {workspaceQuery.error || kiroQuery.error || specsQuery.error || documentsQuery.error ? (
         <p role="alert" className="text-muted-foreground">
           <T>Could not list project files.</T>
         </p>
-      ) : workspaceQuery.isPending || (specsDirectory && specsQuery.isPending) ? (
+      ) : workspaceQuery.isPending ||
+        kiroQuery.isPending ||
+        documentsQuery.isPending ||
+        (specsDirectory && specsQuery.isPending) ? (
         <p role="status" className="text-muted-foreground">
           <T>
             Looking for <Var>{"`.kiro/specs`"}</Var>…
@@ -220,7 +226,11 @@ function KiroSpecsPanelContent(props: {
                   : gt`Feature spec (including Quick Spec artifacts)`}
               </span>
               <span aria-hidden="true">·</span>
-              {taskProgress.total > 0 ? (
+              {taskQuery.error ? (
+                <span role="alert">
+                  <T>Could not read this spec file.</T>
+                </span>
+              ) : taskQuery.isPending ? null : taskProgress.total > 0 ? (
                 <span>
                   <T>
                     <Var>{taskProgress.checked}</Var> of <Var>{taskProgress.total}</Var> tasks
@@ -320,13 +330,41 @@ function KiroSpecsPanelContent(props: {
                       <T>This artifact is not available in the workspace.</T>
                     </p>
                   ) : isEditing ? (
-                    <Textarea
-                      aria-label={gt`Edit ${{ fileName: document.fileName }}`}
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      rows={12}
-                      spellCheck={false}
-                    />
+                    <>
+                      {document.id === "tasks" && taskProgress.total > 0 ? (
+                        <div className="max-h-56 divide-y divide-border/60 overflow-auto">
+                          {taskProgress.items.map((task) => (
+                            <label
+                              key={task.offset}
+                              className="flex cursor-pointer items-start gap-2 py-2"
+                            >
+                              <Checkbox
+                                checked={task.checked}
+                                disabled={saving || !canWrite}
+                                onCheckedChange={() => setDraft(toggleKiroTask(draft, task))}
+                              />
+                              <span
+                                className={
+                                  task.checked
+                                    ? "min-w-0 break-words text-muted-foreground line-through"
+                                    : "min-w-0 break-words"
+                                }
+                              >
+                                {task.title}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : null}
+                      <Textarea
+                        disabled={saving || !canWrite}
+                        aria-label={gt`Edit ${{ fileName: document.fileName }}`}
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        rows={12}
+                        spellCheck={false}
+                      />
+                    </>
                   ) : (
                     <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs text-muted-foreground">
                       {content}

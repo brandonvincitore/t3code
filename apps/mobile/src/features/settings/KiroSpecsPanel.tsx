@@ -5,7 +5,8 @@ import {
   discoverKiroSpecDocuments,
   discoverKiroSpecFolders,
   kiroSpecKind,
-  parseKiroTaskProgress,
+  parseKiroTasks,
+  toggleKiroTask,
   type KiroSpecDocumentId,
 } from "@t3tools/shared/kiroSpecs";
 import { T, useGT, Var } from "gt-react-native";
@@ -13,6 +14,7 @@ import { useState } from "react";
 import { TextInput, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
+import { SelectionRow } from "../../components/ui/SelectionRow";
 import { Button } from "../../components/ui/Button";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -107,17 +109,18 @@ function KiroSpecsPanelContent(props: {
         })
       : null,
   );
-  const tasksPath = specPath === null ? null : `${specPath}/tasks.md`;
-  const tasksQuery = useEnvironmentQuery(
-    tasksPath
+  const tasksPath = documents.find((entry) => entry.id === "tasks")?.path;
+  const otherTasksQuery = useEnvironmentQuery(
+    document?.id !== "tasks" && tasksPath
       ? projectEnvironment.readFile({
           environmentId: props.environmentId,
           input: { cwd: props.cwd, relativePath: tasksPath, allowMissing: true },
         })
       : null,
   );
+  const tasksQuery = document?.id === "tasks" ? readQuery : otherTasksQuery;
   const tasks = editPath === tasksPath ? draft : (tasksQuery.data?.contents ?? "");
-  const progress = parseKiroTaskProgress(tasks);
+  const progress = parseKiroTasks(tasks);
   const kind = kiroSpecKind(documents);
   const content = readQuery.data?.exists === false ? null : (readQuery.data?.contents ?? null);
   const editing = editPath !== null && editPath === document?.path;
@@ -133,7 +136,7 @@ function KiroSpecsPanelContent(props: {
     if (result._tag === "Success") {
       setEditPath(null);
       readQuery.refresh();
-      tasksQuery.refresh();
+      otherTasksQuery.refresh();
     } else {
       setSaveError(gt`Could not save this spec file. Check workspace write access and try again.`);
     }
@@ -152,23 +155,27 @@ function KiroSpecsPanelContent(props: {
         </View>
         <Button
           label={gt`Refresh`}
+          disabled={editing}
           size="compact"
           onPress={() => {
             rootQuery.refresh();
             kiroQuery.refresh();
             specsQuery.refresh();
             documentsQuery.refresh();
-            tasksQuery.refresh();
+            otherTasksQuery.refresh();
             readQuery.refresh();
           }}
         />
       </View>
 
-      {rootQuery.error ? (
+      {rootQuery.error || kiroQuery.error || specsQuery.error || documentsQuery.error ? (
         <AppText>
           <T>Could not list project files.</T>
         </AppText>
-      ) : rootQuery.isPending || (hasSpecs && specsQuery.isPending) ? (
+      ) : rootQuery.isPending ||
+        kiroQuery.isPending ||
+        documentsQuery.isPending ||
+        (hasSpecs && specsQuery.isPending) ? (
         <AppText>
           <T>
             Looking for <Var>{".kiro/specs"}</Var>…
@@ -199,7 +206,11 @@ function KiroSpecsPanelContent(props: {
             ))}
           </View>
 
-          {specPath ? (
+          {tasksQuery.error ? (
+            <AppText>
+              <T>Could not read this spec file.</T>
+            </AppText>
+          ) : specPath && !tasksQuery.isPending ? (
             <AppText>
               {kind === "bugfix" ? (
                 <T>
@@ -300,14 +311,31 @@ function KiroSpecsPanelContent(props: {
                       <T>This artifact is not available in the workspace.</T>
                     </AppText>
                   ) : editing ? (
-                    <TextInput
-                      accessibilityLabel={gt`Edit ${{ fileName: document.fileName }}`}
-                      value={draft}
-                      onChangeText={setDraft}
-                      multiline
-                      textAlignVertical="top"
-                      className="min-h-40 rounded-lg border border-divider bg-field px-3 py-2 text-foreground"
-                    />
+                    <>
+                      {document.id === "tasks"
+                        ? progress.items.map((task, index) => (
+                            <SelectionRow
+                              key={task.offset}
+                              title={task.title}
+                              role="checkbox"
+                              selected={task.checked}
+                              disabled={saving || !canWrite}
+                              isFirst={index === 0}
+                              isLast={index === progress.total - 1}
+                              onPress={() => setDraft(toggleKiroTask(draft, task))}
+                            />
+                          ))
+                        : null}
+                      <TextInput
+                        editable={canWrite && !saving}
+                        accessibilityLabel={gt`Edit ${{ fileName: document.fileName }}`}
+                        value={draft}
+                        onChangeText={setDraft}
+                        multiline
+                        textAlignVertical="top"
+                        className="min-h-40 rounded-lg border border-divider bg-field px-3 py-2 text-foreground"
+                      />
+                    </>
                   ) : (
                     <AppText selectable>{content}</AppText>
                   )}
