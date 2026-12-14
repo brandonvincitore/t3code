@@ -2636,7 +2636,14 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect.each(["turn", "row", "ambiguous", "arbitrary-row", "different-time"] as const)(
+  it.effect.each([
+    "turn",
+    "row",
+    "ambiguous",
+    "arbitrary-row",
+    "different-time",
+    "v19-turn",
+  ] as const)(
     "reconciles retained legacy Kiro credits with %s identities after migration",
     (identity) =>
       Effect.gen(function* () {
@@ -2679,17 +2686,20 @@ describe("UsageService", () => {
             const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
               files: Record<string, { r: unknown[][] }>;
             };
-            for (const [path, key] of [
-              [originalPath, "kiro:execution-a"],
-              [deletedPath, "kiro:deleted-execution"],
-            ] as const) {
-              const row = document.files[path]!.r[0]!;
-              row[8] = key;
-              row.splice(14, 1);
+            const version = identity === "v19-turn" ? 19 : 17;
+            if (version === 17) {
+              for (const [path, key] of [
+                [originalPath, "kiro:execution-a"],
+                [deletedPath, "kiro:deleted-execution"],
+              ] as const) {
+                const row = document.files[path]!.r[0]!;
+                row[8] = key;
+                row.splice(14, 1);
+              }
             }
             await NodeFSP.writeFile(
-              NodePath.join(stateDir, "usage-scan-cache-v17.json"),
-              encodeUnknownJsonString({ ...document, version: 17 }),
+              NodePath.join(stateDir, `usage-scan-cache-v${version}.json`),
+              encodeUnknownJsonString({ ...document, version }),
             );
             await NodeFSP.rm(cachePath);
             await NodeFSP.rm(original);

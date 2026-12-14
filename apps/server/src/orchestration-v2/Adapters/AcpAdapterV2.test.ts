@@ -3706,6 +3706,79 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["running", "waiting"] as const)(
+    "interrupts a %s native workflow and its members on rollback",
+    (workflowStatus) =>
+      Effect.gen(function* () {
+        const prompt = yield* Deferred.make<void>();
+        let workflowContext: AcpAdapterV2ExtensionContext | undefined;
+        const acp = yield* openAcpHarness({
+          flavor: {
+            supportsNativeWorkflows: true,
+            registerExtensions: (context) =>
+              Effect.sync(() => {
+                workflowContext ??= context;
+              }),
+          },
+          runtime: { onPrompt: () => Deferred.await(prompt).pipe(Effect.as(END_TURN)) },
+        });
+        const turn = yield* acp.thread.startTurn("run a workflow");
+        yield* turn.awaitStarted();
+        assert.ok(workflowContext);
+        assert.isTrue(
+          yield* workflowContext.upsertWorkflow({
+            sessionId: SESSION_ID,
+            workflowId: "rollback-workflow",
+            title: "Rollback workflow",
+            prompt: "Run checks",
+            status: workflowStatus,
+            workflow: {
+              phases: [],
+              agents: [{ index: 0, label: "Check", state: workflowStatus }],
+            },
+            members: [
+              {
+                index: 0,
+                nativeTaskId: "check",
+                childSessionId: "rollback-workflow-step",
+                prompt: "Check changes",
+                title: "Check",
+                model: null,
+                status: workflowStatus,
+                result: null,
+              },
+            ],
+          }),
+        );
+
+        yield* Deferred.succeed(prompt, undefined);
+        yield* turn.awaitTerminal();
+        const pending = acp.harness.session.hasPendingBackgroundWork!;
+        assert.isTrue(yield* pending);
+        yield* acp.harness.session.rollbackThread({
+          providerThread: {
+            ...acp.thread.currentProviderThread(),
+            appThreadId: ThreadId.make("rollback-target"),
+          },
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-rollback-workflow"),
+            appRunOrdinal: 0,
+          },
+        });
+        for (const id of ["rollback-workflow", "rollback-workflow:member:check"]) {
+          yield* acp.harness.awaitEventOf(
+            "subagent.updated",
+            (event) =>
+              event.subagent.nativeTaskRef?.nativeId === id &&
+              event.subagent.status === "interrupted",
+          );
+        }
+        assert.isFalse(yield* pending);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces the ACP session and clears conversation state on rollback", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-rollback-session");
