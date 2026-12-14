@@ -43,9 +43,21 @@ export interface ModelTotals {
   readonly tokenShare: number;
 }
 
+export function creditOnlyTotals(usage: MergedUsage) {
+  return usage.providers.find(
+    (provider) =>
+      provider.provider === "kiro" && provider.records > 0 && provider.records === usage.records,
+  );
+}
+
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
 export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.provider !== "kiro" && model.records > 0 && model.unpricedRecords >= model.records;
+}
+
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
 }
 
 export interface DailyTotals {

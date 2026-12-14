@@ -21,15 +21,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -57,80 +54,52 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
-    readonly runtime?: Pick<
-      ProviderAdapter.ProviderAdapterV2SessionRuntime,
-      "instanceId" | "providerSessionId" | "syncGeneratedTitle"
-    >;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
-  const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([adapter]);
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-title-regeneration" },
-    layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  );
-  const layerServerSettings = ServerSettings.layerTest({});
-  const layerThreadManagement = ThreadManagement.layer.pipe(
-    Layer.provide(layerOrchestrator),
-    Layer.provide(layerServerSettings),
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-  );
-  const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const generateThreadTitle = vi.fn(
     options.generateTitle ?? (() => Effect.succeed({ title: "Generated title" })),
   );
-  const layerProjectedProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
-    get: (requestedProjectId) =>
-      Effect.succeed(
-        requestedProjectId === projectId
-          ? Option.some({
-              projectId,
-              title: "Project",
-              workspaceRoot: "/repo",
-              defaultModelSelection: modelSelection,
-              defaultThreadEnvMode: null,
-              hasCustomTitle: false,
-              autoPull: false,
-              faviconPath: null,
-              projectIcon: null,
-              scripts: [],
-              trackedFolders: [],
-              pinnedAt: null,
-              archivedAt: null,
-              createdAt: "2026-06-20T00:00:00.000Z",
-              updatedAt: "2026-06-20T00:00:00.000Z",
-              deletedAt: null,
-            })
-          : Option.none(),
-      ),
-  });
-  const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerThreadManagement,
-        layerProjectedProjects,
-        Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          get: (id) =>
-            options.runtime?.providerSessionId === id
-              ? Effect.succeedSome(
-                  options.runtime as ProviderAdapter.ProviderAdapterV2SessionRuntime,
-                )
-              : Effect.succeedNone,
-        }),
-        layerServerSettings,
-        NodeServices.layer,
-      ),
-    ),
-    Layer.provide(layerOrchestrator),
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "thread-title-regeneration" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      textGeneration: { generateThreadTitle },
+    },
   );
+  const createdAt = "2026-06-20T00:00:00.000Z";
+  const layerProject = Layer.effectDiscard(
+    Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+      projects.apply({
+        sequence: 0,
+        eventId: EventId.make(`created:${projectId}`),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: "/repo",
+          defaultModelSelection: modelSelection,
+          scripts: [],
+          createdAt,
+          updatedAt: createdAt,
+        },
+      }),
+    ).pipe(Effect.orDie),
+  ).pipe(Layer.provide(ProjectStore.layer.pipe(Layer.provide(layerDatabase))));
   return {
     layer: Layer.mergeAll(
       layerOrchestrator,
-      layerThreadManagement,
-      layerTitleRegeneration,
-      layerOutbox,
+      layerProject,
+      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
       layerDatabase,
     ),
     generateThreadTitle,
@@ -854,17 +823,27 @@ describe("ThreadTitleRegenerationService", () => {
     (format) => {
       const providerSessionId = ProviderSessionId.make("session:title:checkpoint");
       const forwarded: string[] = [];
-      const harness = makeHarness({
-        runtime: {
-          providerSessionId,
-          instanceId: modelSelection.instanceId,
-          syncGeneratedTitle: ({ appThread, isCurrent }) =>
-            Effect.gen(function* () {
-              if (yield* isCurrent) forwarded.push(appThread.title);
-            }),
-        },
-      });
+      const harness = makeHarness();
+      const runtime: Pick<
+        ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        "instanceId" | "providerSessionId" | "syncGeneratedTitle"
+      > = {
+        providerSessionId,
+        instanceId: modelSelection.instanceId,
+        syncGeneratedTitle: ({ appThread, isCurrent }) =>
+          Effect.gen(function* () {
+            if (yield* isCurrent) forwarded.push(appThread.title);
+          }),
+      };
       return Effect.gen(function* () {
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        using _lookup = vi
+          .spyOn(sessions, "get")
+          .mockImplementation((id) =>
+            id === providerSessionId
+              ? Effect.succeedSome(runtime as ProviderAdapter.ProviderAdapterV2SessionRuntime)
+              : Effect.succeedNone,
+          );
         const threads = yield* ThreadManagement.ThreadManagementService;
         const titleService = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
         const eventSink = yield* EventSink.EventSinkV2;

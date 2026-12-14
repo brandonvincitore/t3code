@@ -15,7 +15,6 @@ import {
   NodeId,
   type ProviderApprovalDecision,
   type ProviderUserInputAnswers,
-  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   type ProviderTurnId,
@@ -25,6 +24,9 @@ import {
   type RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -32,10 +34,10 @@ import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -99,7 +101,7 @@ const kiroTestLayer = (builtInMcpEnabled: boolean) =>
   Layer.mergeAll(
     NodeServices.layer,
     NodeCrypto.layer,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
     McpProviderSessions.layerWithBuiltIn(builtInMcpEnabled),
     TestProviderHost.layer().pipe(
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -230,30 +232,14 @@ it("maps only valid context telemetry for the model that Kiro loaded", () => {
 });
 
 type Frame = Record<string, unknown>;
-const outbound = (method: string, params: unknown = "<any>", label = method): Frame => ({
-  type: "expect_outbound",
-  label,
-  frame: { kind: "request", method, params },
-});
-const answer = (method: string, result: unknown, label = `${method}.result`): Frame => ({
-  type: "emit_inbound",
-  label,
-  frame: { kind: "response", method, result },
-});
-const update = (sessionUpdate: Record<string, unknown>): Frame => ({
-  type: "emit_inbound",
-  label: `update.${String(sessionUpdate.sessionUpdate)}`,
-  frame: {
-    kind: "notification",
-    method: "session/update",
-    params: { sessionId: SESSION_ID, update: sessionUpdate },
-  },
-});
-const kiroNotification = (method: string, params: unknown): Frame => ({
-  type: "emit_inbound",
-  label: method,
-  frame: { kind: "notification", method, params },
-});
+const outbound = (method: string, params: unknown = "<any>", label = method): Frame =>
+  AcpScript.outbound(method, params, label) as unknown as Frame;
+const answer = (method: string, result: unknown, label = `${method}.result`): Frame =>
+  AcpScript.answer(method, result, label) as unknown as Frame;
+const update = (sessionUpdate: Record<string, unknown>): Frame =>
+  AcpScript.update(SESSION_ID, sessionUpdate) as unknown as Frame;
+const kiroNotification = (method: string, params: unknown): Frame =>
+  AcpScript.notification(method, params) as unknown as Frame;
 
 /**
  * Kiro CLI 2.27.0 (KAS 0.66.22) `initialize` result, recorded with
@@ -713,29 +699,14 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       const suffix = `${threadId}:${ordinal}`;
       const turnSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
       const turn: ProviderAdapterV2TurnInput = {
-        appThread: {
-          createdBy: "user",
-          creationSource: "web",
-          id: threadId,
-          projectId: ProjectId.make(`project:${threadId}`),
+        appThread: AdapterHarness.appThread({
+          threadId,
           title: input.title ?? "Kiro adapter test",
-          providerInstanceId: instanceId,
           modelSelection: turnSelection,
+          now,
           runtimeMode: runtimePolicy.runtimeMode,
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
           activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
+        }),
         threadId,
         runId: RunId.make(`run:${suffix}`),
         runOrdinal: ordinal,
@@ -743,13 +714,9 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
         attemptId: RunAttemptId.make(`attempt:${suffix}`),
         rootNodeId: NodeId.make(`node:${suffix}`),
         providerThread,
-        message: {
-          createdBy: "user",
-          creationSource: "web",
+        message: AdapterHarness.turnMessage(text, {
           messageId: MessageId.make(`message:${suffix}`),
-          text,
-          attachments: [],
-        },
+        }),
         modelSelection: turnSelection,
         runtimePolicy,
       };
@@ -1912,6 +1879,35 @@ it.live.each(["fails", "is interrupted"] as const)(
       });
     }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
+
+const kiroContractDriver = makeAcpContractDriver({
+  driver: KIRO_PROVIDER,
+  defaultModel: "auto",
+  runtimeDefaults: {
+    initializeResult: KIRO_V3_INITIALIZE as unknown as EffectAcpSchema.InitializeResponse,
+    configOptions: [
+      autopilotOption("off") as unknown as EffectAcpSchema.SessionConfigOption,
+      modeOption as unknown as EffectAcpSchema.SessionConfigOption,
+      modelOption("auto") as unknown as EffectAcpSchema.SessionConfigOption,
+    ],
+  },
+  makeAdapter: ({ attach }) =>
+    Effect.gen(function* () {
+      const selfInvocation = yield* resolveSelfInvocation();
+      return yield* makeKiroAdapterV2({
+        instanceId: ProviderInstanceId.make("kiro-contract"),
+        settings: ENABLED_KIRO_SETTINGS,
+        environment: {},
+        selfInvocation,
+        makeRuntime: (input) => Effect.succeed(attach(input)),
+      });
+    }),
+});
+
+AdapterContract.suite("KiroAdapterV2", {
+  ...kiroContractDriver,
+  forkThread: kiroContractDriver.basicTurn,
+});
 
 const collectTurn = (events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>) =>
   events.pipe(
@@ -4372,6 +4368,7 @@ describe("KiroAdapterV2", () => {
             const memberStates = new Map<ThreadId, string>();
             const toolStates = new Map<ThreadId, string>();
             let terminalCount = 0;
+            let workflowComplete = false;
             const collected = yield* events.pipe(
               Stream.tap((event) => {
                 if (event.type === "subagent.updated" && event.subagent.childThreadId !== null) {
@@ -4426,13 +4423,17 @@ describe("KiroAdapterV2", () => {
                 }
                 return Effect.void;
               }),
-              Stream.takeUntil(
-                (event) =>
+              Stream.takeUntil((event) => {
+                // The workflow completion can arrive while the third prompt RPC is still open.
+                if (
                   event.type === "subagent.updated" &&
                   event.subagent.workflow !== undefined &&
                   event.subagent.nativeTaskRef?.nativeId === workflowId &&
-                  event.subagent.status === "completed",
-              ),
+                  event.subagent.status === "completed"
+                )
+                  workflowComplete = true;
+                return workflowComplete && terminalCount === 3;
+              }),
               Stream.runCollect,
               Effect.forkChild,
             );

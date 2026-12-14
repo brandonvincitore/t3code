@@ -6,9 +6,7 @@ import { buildChartBars, buildChartDays } from "./usageChartData.ts";
 
 function day(
   date: string,
-  byProvider: Partial<
-    Record<UsageProviderKind, { costUsd: number; totalTokens: number; credits?: number }>
-  >,
+  byProvider: Partial<Record<UsageProviderKind, { costUsd: number; totalTokens: number }>>,
 ): DailyTotals {
   const entries = Object.entries(byProvider) as [
     UsageProviderKind,
@@ -46,13 +44,6 @@ describe("buildChartBars", () => {
     const bars = buildChartBars(days, daily, "tokens", 80);
     expect(bars.map((bar) => bar.height)).toEqual([80, 0, 0]);
     expect(bars[2]!.segments).toEqual([]);
-  });
-
-  it.each(["cost", "tokens"] as const)("keeps Kiro credits out of the %s chart", (metric) => {
-    const creditOnly = [day("2026-11-01", { kiro: { costUsd: 0, totalTokens: 0, credits: 2.5 } })];
-    expect(buildChartBars(days, creditOnly, metric, 100).every((bar) => bar.height === 0)).toBe(
-      true,
-    );
   });
 
   it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {

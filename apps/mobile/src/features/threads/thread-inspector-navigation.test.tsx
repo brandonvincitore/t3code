@@ -22,6 +22,8 @@ const harness = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  StyleSheet: { hairlineWidth: 1 },
+  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
   Pressable: (props: {
     readonly children?: React.ReactNode;
     readonly accessibilityLabel?: string;
@@ -83,6 +85,7 @@ vi.mock("../../components/ui/RowPressable", () => ({
   ),
 }));
 vi.mock("../../state/entities", () => ({
+  useProject: () => null,
   useEnvironmentServerConfig: () => null,
   useThreadShell: () => null,
 }));
@@ -90,7 +93,11 @@ vi.mock("./SubagentStatusDot", () => ({
   SUBAGENT_TONE_TEXT_CLASS: { working: "", completed: "", failed: "", stopped: "" },
   SubagentStatusDot: () => null,
 }));
-vi.mock("./SubagentStopButton", () => ({ SubagentStopButton: () => null }));
+vi.mock("./useSubagentStop", () => ({ useSubagentStop: () => null }));
+vi.mock("../../components/ProviderIcon", () => ({
+  ProviderIcon: () => null,
+  ProviderInstanceIcon: () => null,
+}));
 vi.mock("./use-visible-second-clock", () => ({ useVisibleSecondClock: () => 0 }));
 vi.mock("@t3tools/shared/orchestrationTiming", () => ({
   deriveSubagentElapsedMs: () => null,
@@ -111,7 +118,11 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
-import { useOpenThreadInspector, useReturnToThread } from "./thread-inspector-navigation";
+import {
+  fileReturnToThreadAction,
+  useOpenThreadInspector,
+  useReturnToThread,
+} from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 
@@ -131,6 +142,7 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
     routeNames: [
       "Home",
       "Thread",
+      "ThreadFile",
       "ThreadAgents",
       "ThreadInspectorFullscreen",
       "LinkedThread",
@@ -327,6 +339,45 @@ it("opens a workflow member from Agents while its child shell is not cached", ()
     },
   });
 });
+
+it("returns from a delegate file to the original split in one action", () => {
+  using screen = setup(false);
+  const child = { ...screen.source, threadId: "child" };
+  expect(screen.open({ type: "thread", ...child })).toBe(true);
+  const split = screen.state;
+  for (const path of [["docs"], ["docs", "README.md"]]) {
+    screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
+  }
+  const action = fileReturnToThreadAction(screen.state, child);
+  // The text-selection guard swallows POP, so Return to chat must not be one.
+  expect(action.type).toBe("POP_TO");
+  screen.dispatch(action);
+  expect(screen.state.routes).toEqual(split.routes);
+  expect(screen.state.index).toBe(split.index);
+});
+
+it.each(["parent", "other environment", "maximized delegate"])(
+  "keeps the existing return-to-chat behavior for a file from the %s",
+  (origin) => {
+    using screen = setup(false);
+    const child = { ...screen.source, threadId: "child" };
+    expect(screen.open({ type: "thread", ...child })).toBe(true);
+    if (origin === "maximized delegate") {
+      screen.dispatch(StackActions.push("ThreadInspectorFullscreen", child));
+    }
+    const thread =
+      origin === "parent"
+        ? screen.source
+        : origin === "other environment"
+          ? { ...child, environmentId: "other" }
+          : child;
+    const before = screen.state.routes;
+    screen.dispatch(StackActions.push("ThreadFile", { ...thread, path: ["README.md"] }));
+    screen.dispatch(fileReturnToThreadAction(screen.state, thread));
+    expect(screen.state.routes.slice(0, -1)).toEqual(before);
+    expect(screen.state.routes.at(-1)).toMatchObject({ name: "Thread", params: thread });
+  },
+);
 
 it.each([
   { inspectorSupported: true, fromAgents: false },

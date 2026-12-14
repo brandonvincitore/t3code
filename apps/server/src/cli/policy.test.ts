@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,7 +22,7 @@ import { describeRunningServer, readRunningServer } from "./policy.ts";
 
 const encodeState = Schema.encodeEffect(Schema.fromJsonString(PersistedServerRuntimeState));
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer))((it) => {
   it.effect("tells whether the running server loaded the installed policy", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

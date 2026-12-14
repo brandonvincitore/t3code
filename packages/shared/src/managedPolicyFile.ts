@@ -119,6 +119,7 @@ export const WINDOWS_POLICY_VALUES = {
   SnapShot: { type: "boolean", path: ["limits", "snapShot"] },
   PreviewTunnel: { type: "boolean", path: ["limits", "previewTunnel"] },
   WorktreeLayoutCommands: { type: "boolean", path: ["limits", "worktreeLayoutCommands"] },
+  LinkedEnvironments: { type: "boolean", path: ["limits", "linkedEnvironments"] },
   ProviderInstances: { type: "json", path: ["limits", "providers", "instances"] },
   ProviderInstalls: { type: "boolean", path: ["limits", "providers", "installs"] },
   AllowedAcpAgents: { type: "json", path: ["limits", "providers", "allowedAcpAgents"] },

@@ -56,6 +56,7 @@ export function KiroRefinementSection(props: {
                 <Button
                   key={item}
                   variant={panel === item ? "secondary" : "outline"}
+                  aria-pressed={panel === item}
                   size="sm"
                   onClick={() => setPanel(panel === item ? null : item)}
                 >

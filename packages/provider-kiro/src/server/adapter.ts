@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
-import { KiroSettings } from "../settings.ts";
+import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -83,7 +83,6 @@ const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
-const DEFAULT_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({});
 
 /**
  * Kiro windows: https://kiro.dev/docs/models/; exact GPT windows come from the CLI catalog.
@@ -908,6 +907,7 @@ function makeKiroAcpAdapterFlavor(
         ),
     consumeSessionUpdate: workflows.consumeSessionUpdate,
     stopTask: workflows.stopTask,
+    deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
     // `_kiro/hooks/*` requests, which T3 does not answer. Kiro keeps MCP OAuth
@@ -1387,9 +1387,6 @@ export const makeKiroAdapterV2Driver = (
   configurations?: KiroConfigurations,
   mcp?: Effect.Success<ReturnType<typeof makeKiroMcpSupport>>,
 ): ProviderAdapterDriver<KiroSettings, KiroAdapterV2DriverEnv> => ({
-  driverKind: KIRO_PROVIDER,
-  configSchema: KiroSettings,
-  defaultConfig: (): KiroSettings => DEFAULT_KIRO_SETTINGS,
   create: Effect.fn("KiroAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
       const selfInvocation = yield* resolveSelfInvocation();

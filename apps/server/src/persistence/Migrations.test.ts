@@ -17,10 +17,10 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
-const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 
 const history = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -61,9 +61,7 @@ describe("runMigrations", () => {
   it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      assert.isTrue(yield* hasPendingMigrations());
       yield* runMigrations({ toMigrationInclusive: 54 });
-      assert.isTrue(yield* hasPendingMigrations());
       const current = yield* Ref.make<Progress | null>(null);
       const steps: Array<Progress | null> = [];
       const loggedSteps: Array<Progress | null> = [];
@@ -91,10 +89,7 @@ describe("runMigrations", () => {
       );
       assert.deepStrictEqual(
         steps,
-        Array.from({ length: v2Migrations.length + 1 }, (_, index) => ({
-          current: index + 1,
-          total: v2Migrations.length + 1,
-        })),
+        v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
       );
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
@@ -105,16 +100,6 @@ describe("runMigrations", () => {
         [],
       );
       assert.isNull(yield* Ref.get(current));
-      assert.isFalse(yield* hasPendingMigrations());
-      const index = "orchestration_v2_projection_messages_buffered_notification_idx";
-      yield* sql`DROP INDEX ${sql(index)}`;
-      assert.isTrue(yield* hasPendingMigrations());
-      yield* sql`CREATE INDEX ${sql(index)} ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
-        WHERE role = 'user' AND json_extract(payload_json, '$.creationSource') = 'provider'
-          AND json_type(payload_json, '$.notification') = 'object'`;
-      assert.isTrue(yield* hasPendingMigrations());
-      assert.deepStrictEqual(yield* runMigrations(), []);
-      assert.isFalse(yield* hasPendingMigrations());
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.isAbove(yield* v2TableCount, 0);
 
@@ -147,17 +132,19 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("still starts after a newer build recorded a later V2 migration", () =>
+  it.effect("rejects unknown migrations but permits a lower partial target", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (${newerMigrationId}, 'NewerV2Migration')
       `;
 
-      assert.isFalse(yield* hasPendingMigrations());
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      const failure = yield* Effect.flip(runMigrations());
+      assert.equal(failure._tag, "MigrationError");
+      assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

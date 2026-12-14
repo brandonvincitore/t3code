@@ -544,15 +544,16 @@ it.effect.each([
                 ...input,
                 session: {
                   ...input.session,
-                  subscribeEvents: input.session.subscribeEvents!.pipe(
-                    Effect.map((subscription) => ({
-                      ...subscription,
-                      close: subscription.close.pipe(
-                        Effect.tap(() => Deferred.succeed(lateSubscriptionClosed, undefined)),
-                      ),
-                    })),
-                    Effect.tap(() => Deferred.succeed(lateSubscribed, undefined)),
-                  ),
+                  subscribeEvents: (accept) =>
+                    input.session.subscribeEvents!(accept).pipe(
+                      Effect.map((subscription) => ({
+                        ...subscription,
+                        close: subscription.close.pipe(
+                          Effect.tap(() => Deferred.succeed(lateSubscriptionClosed, undefined)),
+                        ),
+                      })),
+                      Effect.tap(() => Deferred.succeed(lateSubscribed, undefined)),
+                    ),
                 },
               }).pipe(Effect.forkIn(scope));
               yield* Deferred.await(lateSubscribed);
@@ -580,37 +581,38 @@ it.effect.each([
                     input.session
                       .startTurn(turn)
                       .pipe(Effect.onExit((exit) => Deferred.succeed(wrapperSettled, exit))),
-                  subscribeEvents: input.session.subscribeEvents!.pipe(
-                    Effect.map((subscription) => ({
-                      ...subscription,
-                      close: subscription.close.pipe(
-                        Effect.tap(() => Deferred.succeed(nativeSourceClosed, undefined)),
-                      ),
-                      events: subscription.events.pipe(
-                        Stream.tap((event) =>
-                          Effect.gen(function* () {
-                            if (
-                              event.type !== "turn.terminal" ||
-                              event.providerThreadId !== input.providerThread.id
-                            )
-                              return;
-                            if (event.providerTurnId === ProviderTurnId.make("stale:discard:127"))
-                              yield* Deferred.succeed(discardedTailSeen, undefined);
-                            if (
-                              event.providerTurnId ===
-                              ProviderTurnId.make(`native-turn:${input.attemptId}`)
-                            )
-                              yield* Deferred.succeed(exactTerminalSeen, undefined);
-                            if (
-                              input.run.ordinal === 2 &&
-                              event.providerTurnId === previousNativeTurn?.id
-                            )
-                              yield* Deferred.succeed(lateOldTerminalSeen, undefined);
-                          }),
+                  subscribeEvents: (accept) =>
+                    input.session.subscribeEvents!(accept).pipe(
+                      Effect.map((subscription) => ({
+                        ...subscription,
+                        close: subscription.close.pipe(
+                          Effect.tap(() => Deferred.succeed(nativeSourceClosed, undefined)),
                         ),
-                      ),
-                    })),
-                  ),
+                        events: subscription.events.pipe(
+                          Stream.tap((event) =>
+                            Effect.gen(function* () {
+                              if (
+                                event.type !== "turn.terminal" ||
+                                event.providerThreadId !== input.providerThread.id
+                              )
+                                return;
+                              if (event.providerTurnId === ProviderTurnId.make("stale:discard:127"))
+                                yield* Deferred.succeed(discardedTailSeen, undefined);
+                              if (
+                                event.providerTurnId ===
+                                ProviderTurnId.make(`native-turn:${input.attemptId}`)
+                              )
+                                yield* Deferred.succeed(exactTerminalSeen, undefined);
+                              if (
+                                input.run.ordinal === 2 &&
+                                event.providerTurnId === previousNativeTurn?.id
+                              )
+                                yield* Deferred.succeed(lateOldTerminalSeen, undefined);
+                            }),
+                          ),
+                        ),
+                      })),
+                    ),
                 },
               }).pipe(Effect.onInterrupt(() => Deferred.succeed(callerCancelled, undefined)));
             return originalStart(
@@ -619,23 +621,24 @@ it.effect.each([
                     ...input,
                     session: {
                       ...input.session,
-                      subscribeEvents: input.session.subscribeEvents!.pipe(
-                        Effect.map((subscription) => ({
-                          ...subscription,
-                          events: subscription.events.pipe(
-                            Stream.tap((event) =>
-                              event.type === "provider_turn.updated" &&
-                              event.providerTurn.runAttemptId === input.attemptId &&
-                              event.providerTurn.status === "running" &&
-                              starts === 1
-                                ? Deferred.succeed(ingestionHeld, undefined).pipe(
-                                    Effect.andThen(Deferred.await(releaseIngestion)),
-                                  )
-                                : Effect.void,
+                      subscribeEvents: (accept) =>
+                        input.session.subscribeEvents!(accept).pipe(
+                          Effect.map((subscription) => ({
+                            ...subscription,
+                            events: subscription.events.pipe(
+                              Stream.tap((event) =>
+                                event.type === "provider_turn.updated" &&
+                                event.providerTurn.runAttemptId === input.attemptId &&
+                                event.providerTurn.status === "running" &&
+                                starts === 1
+                                  ? Deferred.succeed(ingestionHeld, undefined).pipe(
+                                      Effect.andThen(Deferred.await(releaseIngestion)),
+                                    )
+                                  : Effect.void,
+                              ),
                             ),
-                          ),
-                        })),
-                      ),
+                          })),
+                        ),
                     },
                   }
                 : input,

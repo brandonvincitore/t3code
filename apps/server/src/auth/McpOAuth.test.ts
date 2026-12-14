@@ -70,7 +70,7 @@ const makeLayerRoutes = (
           Layer.provide(McpOAuth.layer),
           Layer.provide(
             ServerSettings.layerTest(
-              { linkedEnvironmentsEnabled: true },
+              {},
               { organization: "Example", lockedSettings: [], limits: { t3McpServer } },
             ),
           ),

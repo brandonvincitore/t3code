@@ -71,6 +71,7 @@ export function KiroRefinementSection(props: {
               <Button
                 key={item}
                 label={panelLabels[item]}
+                tone={panel === item ? "primary" : "secondary"}
                 onPress={() => setPanel(panel === item ? null : item)}
               />
             ))}
