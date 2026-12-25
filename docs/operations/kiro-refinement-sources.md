@@ -555,20 +555,23 @@ on refinement (December 14 at 05:46:46 UTC). All times use the Git committer dat
 The source pins, authors and fork integration commits above remain historical
 attribution.
 
-Before publication, four additional upstream commits advanced the frozen cutoff to
+The next integration included four additional upstream commits through
 [`82aa4856950efb6a2d4c57dc79a77bda6cda1e8a`](https://github.com/pingdotgg/t3code/commit/82aa4856950efb6a2d4c57dc79a77bda6cda1e8a),
 committed December 25 at 20:09:07 UTC. This adds Copilot sign-out guidance, Android
 Nitro PDF startup, project-worktree handling after moving the data directory, and
-notebook output visibility. The fork main merge also repairs the buffered-wake
-lookup index when a user opens a database already at the numbered migration head.
-
+notebook output visibility. The final frozen cutoff is
+[`865f3e1fb7cadbb648846f73e830bef27759cb1f`](https://github.com/pingdotgg/t3code/commit/865f3e1fb7cadbb648846f73e830bef27759cb1f),
+committed December 25 at 20:21:50 UTC. This adds desktop DevTools cancellation,
+settings search fixes on web and Nitro, and clearer missing-resource behavior
+for GitLab merge requests. Fork main repairs the buffered-wake lookup index
+at the current schema head and reports progress while the index builds.
 
 | Fork behavior | Upstream implementation at the cutoff | Integration |
 | --- | --- | --- |
 | Exact whitespace paths and fresh-context fork traversal | [#37879](https://github.com/pingdotgg/t3code/pull/37879) and [#42114](https://github.com/pingdotgg/t3code/pull/42114) | Exact paths retain trailing spaces. Bounded inherited history stops at the latest fresh-context boundary. |
 | Slash-command attachment deferral | [#59911](https://github.com/pingdotgg/t3code/pull/59911) and the cutoff's `ProviderTurnStartService` | Native slash commands and compaction defer carried attachments. Ordinary prompts still budget and carry pending attachments from both recovery and provider switches. |
 | Buffered wakes and portable native-fork fallback | Indexed upstream turn-start reads, [#63281](https://github.com/pingdotgg/t3code/pull/63281) and [#63958](https://github.com/pingdotgg/t3code/pull/63958) | Keeps the fork's narrow wake index and skips consuming pending context or restart notices on replay-only wakes. Portable fallback still commits against the current start attempt. |
-| Workflow step cancellation after restart | [#65324](https://github.com/pingdotgg/t3code/pull/65324), [#63261](https://github.com/pingdotgg/t3code/pull/63261) and [#64395](https://github.com/pingdotgg/t3code/pull/64395) | Uses the stopped step's original run and its continuation chain even when steps share a thread. Kiro's native workflow metadata, steps and wakes stay in the Kiro adapter. |
+| Workflow step cancellation after restart | [#65324](https://github.com/pingdotgg/t3code/pull/65324), [#63261](https://github.com/pingdotgg/t3code/pull/63261) and [#64395](https://github.com/pingdotgg/t3code/pull/64395) | Uses the stopped step's original run and its continuation chain even when steps share a thread. Older linked servers receive a cancellation for the original run. Kiro's native workflow metadata, steps and wakes stay in the Kiro adapter. |
 | Opening and reading an existing ACP import | [#65499](https://github.com/pingdotgg/t3code/pull/65499) and [#65604](https://github.com/pingdotgg/t3code/pull/65604) | Keeps the original binding if the first native load fails without an available history copy. A resume-only connection leaves a transcript import retryable. Kiro's export path keeps its own capture receipts, lease checks, and same-session replay suppression. |
 | Runtime instructions and general text generation | [#64752](https://github.com/pingdotgg/t3code/pull/64752) and [#65688](https://github.com/pingdotgg/t3code/pull/65688) | Combines native instruction delivery receipts with Kiro invalidation and reload ownership. Kiro still offers title-only generation with account prices, while general text generation remains disabled. |
 | Managed provider and MCP controls | [#62725](https://github.com/pingdotgg/t3code/pull/62725) and [#64068](https://github.com/pingdotgg/t3code/pull/64068) | Keeps separate controls for the built-in T3 MCP server and the provider-facing gateway. Retains inspection, schema, scheduled-task and SnapShots limits, installation restrictions, and the ACP Registry allowlist. |

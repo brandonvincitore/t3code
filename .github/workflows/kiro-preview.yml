@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      UPSTREAM_BASE: 236eb22d08911a66bcc00a95337e8c19759a3811
+      UPSTREAM_BASE: 865f3e1fb7cadbb648846f73e830bef27759cb1f
     steps:
       - uses: actions/checkout@v6
         with:

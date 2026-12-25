@@ -4,7 +4,6 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCryptoService from "@effect/platform-node/NodeCrypto";
 import * as ZipArchive from "../zipArchive.ts";
 import { makeExportPeer } from "./KiroExportHistory.testkit.ts";
-// @effect-diagnostics nodeBuiltinImport:off - Fixture bucket hashes must match the native on-disk workspace format.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";

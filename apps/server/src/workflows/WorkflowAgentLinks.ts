@@ -360,11 +360,11 @@ export const make = Effect.gen(function* () {
       runId === undefined
         ? stop(false)
         : stop(true).pipe(
-            Effect.catch((error) =>
-              error.code === "invalid_request" &&
-              error.message.includes('Unknown argument "followRestart". Accepted arguments:')
-                ? stop(false)
-                : Effect.fail(error),
+            Effect.catchIf(
+              (error) =>
+                error.code === "invalid_request" &&
+                error.message.includes('Unknown argument "followRestart". Accepted arguments:'),
+              () => stop(false),
             ),
           );
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
