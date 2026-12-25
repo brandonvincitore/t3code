@@ -838,6 +838,7 @@ describe("compactItemBodies wire projection", () => {
       })),
     };
     const projection = {
+      providerThreads: [],
       checkpoints: [],
       turnItems: [],
       visibleTurnItems: [{ item }],

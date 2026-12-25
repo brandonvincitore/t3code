@@ -4234,16 +4234,17 @@ export const layerWithOptions = (
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
         }),
-        open: (input) =>
-          sessionOpen.withLock(
+        open: Effect.fn("ProviderSessionManagerV2.open")(function* (input) {
+          // The caller's scope protects startup after the inner open cleanup scope closes.
+          const openScope = yield* Effect.scope;
+          const holdOpen = ({ openScopes }: LiveSessionEntry) =>
+            Effect.acquireRelease(
+              Effect.sync(() => openScopes.add(openScope)),
+              () => Effect.sync(() => openScopes.delete(openScope)),
+            ).pipe(Scope.provide(openScope));
+          return yield* sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
-              const openScope = yield* Effect.scope;
-              const holdOpen = ({ openScopes }: LiveSessionEntry) =>
-                Effect.acquireRelease(
-                  Effect.sync(() => openScopes.add(openScope)),
-                  () => Effect.sync(() => openScopes.delete(openScope)),
-                );
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -4566,7 +4567,8 @@ export const layerWithOptions = (
               yield* holdOpen(entry);
               return exposedRuntime;
             }).pipe(Effect.scoped),
-          ),
+          );
+        }),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),

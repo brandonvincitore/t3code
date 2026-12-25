@@ -606,7 +606,6 @@ it.effect("tolerates a missing transcript owner but propagates failed ownership 
     const sql = yield* SqlClient.SqlClient;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const source = candidate(CODEX_MODEL_SELECTION, "ownership-read");
-    const threadId = importId(source);
     yield* runtimes.upsert({
       threadId: ThreadId.make("missing-owner"),
       providerName: "codex",
@@ -625,13 +624,13 @@ it.effect("tolerates a missing transcript owner but propagates failed ownership 
     const importer = yield* makeImporter([source]);
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
 
-    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
+    yield* sql`ALTER TABLE orchestration_v2_projection_threads RENAME COLUMN title TO unavailable_title`;
     expect(yield* Effect.flip(importer.run)).toMatchObject({
       _tag: "AgentSessionScanError",
       operation: "read-projects",
       cause: {
         _tag: "OrchestratorProjectionError",
-        threadId,
+        threadId: "thread:shell",
         cause: { _tag: "ProjectionStoreReadError" },
       },
     });

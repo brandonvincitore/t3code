@@ -153,6 +153,13 @@ vi.mock(import("../../state/server"), async (original) => {
     providersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      configValueAtom: Atom.family((id: EnvironmentId | null) =>
+        Atom.make(() =>
+          id === secondaryId && state.secondaryDenied
+            ? { managedPolicy: { organization: "Example Corp", limits: { scheduledTasks: false } } }
+            : null,
+        ),
+      ) as never,
       deleteScheduledTask: {
         ...actual.serverEnvironment.deleteScheduledTask,
         run: state.remove,
@@ -195,19 +202,6 @@ vi.mock(import("../../state/environments"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
-  useServerConfigs: (() =>
-    new Map(
-      state.secondaryDenied
-        ? [
-            [
-              secondaryId,
-              {
-                managedPolicy: { organization: "Example Corp", limits: { scheduledTasks: false } },
-              },
-            ],
-          ]
-        : [],
-    )) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),

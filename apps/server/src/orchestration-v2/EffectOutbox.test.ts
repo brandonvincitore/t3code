@@ -45,8 +45,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
-const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
-const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
+const { layerAll: layerTest } = makePersistenceLayers();
 
 function makeWorkerLayer(
   workerId: string,
@@ -66,7 +65,7 @@ function makeWorkerLayer(
   );
 }
 
-it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
+it.layer(layerTest, { buildPerTest: true })("EffectOutboxV2 and EffectWorkerV2", (it) => {
   it.effect("keeps one durable effect across command retries and executes it once", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -336,7 +335,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         SELECT status FROM orchestration_v2_effect_outbox WHERE effect_id = 'effect:unknown-type'
       `;
       assert.equal(row?.status, "failed");
-    }).pipe(Effect.provide(layerIsolatedOutbox)),
+    }),
   );
 
   it.effect("prunes settled effects past retention in batches and keeps the rest", () =>
@@ -406,7 +405,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         ["failed-old:1", "pending:1", "running:1", "succeeded-recent:1"],
       );
       assert.equal(yield* outbox.pruneSettled, 0);
-    }).pipe(Effect.provide(layerIsolatedOutbox)),
+    }),
   );
 
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
@@ -449,7 +448,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const unblocked = Option.getOrThrow(yield* outbox.claimNext({ workerId: "wakeup-worker" }));
       assert.equal(unblocked.request.type, "terminal.cleanup");
       yield* outbox.succeed({ effectId: unblocked.id, workerId: "wakeup-worker" });
-    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+    }),
   );
 
   it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
@@ -516,7 +515,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       assert.isTrue(
         plan.some((row) => row.detail.includes("orchestration_v2_effect_outbox_claim_live_idx")),
       );
-    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+    }),
   );
 
   it.effect("keeps later thread effects behind an earlier effect waiting to retry", () =>
@@ -581,7 +580,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:b-title", workerId });
       assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
-    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+    }),
   );
 
   it.effect("runs distinct threads concurrently while serializing effects within a thread", () =>
