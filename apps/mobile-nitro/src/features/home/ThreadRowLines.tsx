@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -5,7 +6,13 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import {
+  findSearchTokenRanges,
+  splitSearchText,
+  type SearchTextPart,
+} from "@t3tools/shared/paletteSearch";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -19,16 +26,6 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
-
-const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -113,6 +110,49 @@ const BADGE_PRESSABLE_LAYOUT = {
 };
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
+const HIGHLIGHTED_TITLE_LAYOUT = {
+  flexDirection: "row" as const,
+  overflow: "hidden" as const,
+  flexShrink: 1,
+  ...TITLE_TEXT_LAYOUT,
+};
+const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
+const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
+
+/** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
+export function searchTitleParts(title: string, query: string | undefined) {
+  if (query === undefined || query.trim() === "") return null;
+  const ranges = findSearchTokenRanges(title, query);
+  return ranges.length === 0 ? null : splitSearchText(title, ranges);
+}
+
+/** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
+export function HighlightedTitle(props: {
+  readonly parts: ReadonlyArray<SearchTextPart>;
+  readonly color: string;
+  readonly style?: { readonly opacity: number } | undefined;
+}) {
+  return (
+    <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+      {props.parts.map((part) => (
+        <Text
+          key={part.start}
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
+          fontWeight={part.highlighted ? "bold" : "regular"}
+          color={props.color}
+          numberOfLines={1}
+          // The parts meet at spaces, and core-text gives a trailing space no width.
+          iosRenderer="label"
+          layout={part.highlighted ? TITLE_PART_KEEP_LAYOUT : TITLE_PART_SHRINK_LAYOUT}
+          {...(props.style === undefined ? {} : { style: props.style })}
+        >
+          {part.text}
+        </Text>
+      ))}
+    </View>
+  );
+}
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
 export interface ThreadRowPrDisplay {
@@ -129,6 +169,8 @@ export interface ThreadRowItemContent {
   readonly title: string;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
+  /** The list's search; the title shows its matches bold. */
+  readonly searchQuery?: string;
   /** Draws the title at regular weight: the row is busy, or read with nothing new. */
   readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
@@ -139,6 +181,7 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -204,7 +247,17 @@ export function renderThreadRowToken(
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
   switch (token.id) {
-    case "title":
+    case "title": {
+      const parts = searchTitleParts(content.title, content.searchQuery);
+      if (parts !== null) {
+        return (
+          <HighlightedTitle
+            parts={parts}
+            color={foreground}
+            style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+          />
+        );
+      }
       return (
         <Text
           fontSize={16}
@@ -219,6 +272,7 @@ export function renderThreadRowToken(
           {content.title}
         </Text>
       );
+    }
     case "projectIcon":
       return content.project === null ? null : (
         <ProjectFavicon
@@ -235,7 +289,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.project?.title) return null;
+      if (!content.projectDisplayName) return null;
       return (
         <Text
           fontSize={13}
@@ -246,7 +300,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.project.title}
+          {content.projectDisplayName}
         </Text>
       );
     case "environment": {
@@ -412,6 +466,7 @@ export function renderThreadRowToken(
 export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
+  readonly projectIconReplacement?: ReactNode;
   readonly error?: { readonly text: string; readonly color: string } | null;
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
@@ -427,7 +482,13 @@ export function ThreadRowLines(props: {
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
     const node =
-      token.id === "time" && status !== null ? status : renderThreadRowToken(token, content, theme);
+      token.id === "time" && status !== null
+        ? status
+        : token.id === "projectIcon" &&
+            props.projectIconReplacement !== undefined &&
+            content.project !== null
+          ? props.projectIconReplacement
+          : renderThreadRowToken(token, content, theme);
     nodes.set(token, node);
     return node;
   };

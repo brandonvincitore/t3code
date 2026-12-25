@@ -4,7 +4,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { KiroMemoryCreate } from "@t3tools/contracts";
+import { KiroMemoryCreate } from "@t3tools/contracts/kiroMemory";
 import { makeKiroMemoryController } from "./memory.ts";
 
 const entry = {

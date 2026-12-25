@@ -1,4 +1,4 @@
-import type { KiroMcpStatus } from "@t3tools/contracts";
+import type { KiroMcpStatus } from "@t3tools/contracts/kiroMcp";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

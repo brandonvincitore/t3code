@@ -2,7 +2,7 @@ import type {
   KiroMcpAuthorizationResult,
   KiroMcpBeginSignInResult,
   KiroMcpStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/kiroMcp";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

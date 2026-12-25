@@ -7,7 +7,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AcpErrors from "effect-acp/errors";
-import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterExtensionContext } from "@t3tools/provider-acp/server/adapter";
 import { makeKiroMcpSupport } from "./mcp.ts";
 
 const resetMethod = "_kiro/mcp/resetServer";
@@ -28,7 +28,7 @@ const setup = Effect.fn("test.setup")(function* () {
     string,
     (payload: unknown) => Effect.Effect<unknown, AcpErrors.AcpError>
   >();
-  let started: Parameters<AcpAdapterV2ExtensionContext["handleSessionStarted"]>[0] | undefined;
+  let started: Parameters<AcpAdapterExtensionContext["handleSessionStarted"]>[0] | undefined;
   let current = "first";
   const runtime: Parameters<typeof support.installHandlers>[0] = {
     handleExtNotification: (method, _schema, handler) =>

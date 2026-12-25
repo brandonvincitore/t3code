@@ -13,7 +13,9 @@ import {
   validateKiroRuntimePolicy,
 } from "./acpSupport.ts";
 import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
-import { kiroAuthFromWhoami } from "./status.ts";
+import { buildInitialKiroProviderSnapshot, kiroAuthFromWhoami } from "./status.ts";
+
+const decodeKiroSettings = Schema.decodeEffect(KiroSettings);
 
 const decodeSettings = Schema.decodeUnknownSync(KiroSettings);
 
@@ -140,6 +142,14 @@ describe("KiroDriver", () => {
         "off",
       );
       assert.deepEqual(env, { KIRO_TRUST_CLASSIFIER_MODE: "enforce", KIRO_HOME: "/isolated" });
+    }),
+  );
+
+  it.effect("reports that Kiro cannot generate application text", () =>
+    Effect.gen(function* () {
+      const settings = yield* decodeKiroSettings({ enabled: true });
+      const snapshot = yield* buildInitialKiroProviderSnapshot(settings);
+      assert.strictEqual(snapshot.supportsTextGeneration, false);
     }),
   );
 

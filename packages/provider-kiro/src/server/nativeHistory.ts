@@ -4,7 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { NativeHistoryReadError } from "@t3tools/contracts";
+import { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import { ProviderSessionAccessError } from "@t3tools/provider-core/server/errors";
 import * as Clock from "effect/Clock";
 import type {

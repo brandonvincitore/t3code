@@ -1,6 +1,6 @@
 import * as NodeUtil from "node:util";
-import type { OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
-import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/adapter";
+import type { OrchestrationV2SubagentWorkflow } from "@t3tools/contracts/orchestrationV2";
+import type { AcpAdapterExtensionContext } from "@t3tools/provider-acp/server/adapter";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,7 +9,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
 type WorkflowContext = Pick<
-  AcpAdapterV2ExtensionContext,
+  AcpAdapterExtensionContext,
   "currentSessionId" | "handleSessionStarted" | "upsertWorkflow" | "forkBackground"
 > & {
   readonly runtime: Pick<

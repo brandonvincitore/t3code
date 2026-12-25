@@ -1,12 +1,4 @@
-import {
-  KiroMcpError,
-  type KiroMcpAttemptInput,
-  type KiroMcpAuthorizationResult,
-  type KiroMcpBeginSignInInput,
-  type KiroMcpBeginSignInResult,
-  type KiroMcpStatus,
-  type KiroMcpStatusInput,
-} from "@t3tools/contracts";
+import { KiroMcpError, type KiroMcpAttemptInput, type KiroMcpAuthorizationResult, type KiroMcpBeginSignInInput, type KiroMcpBeginSignInResult, type KiroMcpStatus, type KiroMcpStatusInput } from "@t3tools/contracts/kiroMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,11 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - Deterministic row IDs are derived synchronously by this pure reconciliation function.
 import * as NodeCrypto from "node:crypto";
-import {
-  TurnItemId,
-  type NativeHistoryReceipt,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { type NativeHistoryReceipt } from "@t3tools/contracts/nativeHistory";
+import { type OrchestrationV2ThreadProjection, type OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import type { NativeHistoryCapture } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export function reconcileNativeHistory(

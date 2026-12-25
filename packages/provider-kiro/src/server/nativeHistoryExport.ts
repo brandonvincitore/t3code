@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { NativeHistoryReadError } from "@t3tools/contracts";
+import { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import type { NativeHistoryCapture } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import type { KiroSettings } from "../settings.ts";

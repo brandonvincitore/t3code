@@ -1,14 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { makeKiroNativeTitles, initializeKiroThreadTitle } from "@t3tools/provider-kiro/testing";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -26,7 +21,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpErrors from "effect-acp/errors";
-import { makeTurnInput } from "../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
+import { makeTurnInput } from "../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 
 const layer = Layer.mergeAll(
   NodeServices.layer,

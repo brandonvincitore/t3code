@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   KiroMemoryCreate,
@@ -11,7 +11,7 @@ import {
   type KiroMemoryListResult,
   type KiroMemorySyncStatus,
   type KiroMemoryUpdateResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/kiroMemory";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
@@ -44,7 +44,7 @@ const failedMessage = msg(
 export function useKiroMemory(
   actions: KiroMemoryActions,
   canManage: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const [page, setPage] = useState<KiroMemoryListResult | null>(null);
   const [syncStatus, setSyncStatus] = useState<KiroMemorySyncStatus | null>(null);

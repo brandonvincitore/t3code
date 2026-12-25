@@ -1,16 +1,4 @@
-import {
-  KiroMemoryCreate,
-  KiroMemoryCreateResult,
-  KiroMemoryDeleteResult,
-  KiroMemoryError,
-  KiroMemoryGetResult,
-  KiroMemoryListOptions,
-  KiroMemoryListResult,
-  KiroMemorySyncStatus,
-  KiroMemoryUpdate,
-  KiroMemoryUpdateResult,
-  type KiroMemoryController,
-} from "@t3tools/contracts";
+import { KiroMemoryCreate, KiroMemoryCreateResult, KiroMemoryDeleteResult, KiroMemoryError, KiroMemoryGetResult, KiroMemoryListOptions, KiroMemoryListResult, KiroMemorySyncStatus, KiroMemoryUpdate, KiroMemoryUpdateResult, type KiroMemoryController } from "@t3tools/contracts/kiroMemory";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

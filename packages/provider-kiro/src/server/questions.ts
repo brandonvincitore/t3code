@@ -1,5 +1,5 @@
-import { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
-import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/adapter";
+import { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { AcpAdapterExtensionContext } from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -75,7 +75,7 @@ export const registerKiroQuestionExtensions = Effect.fn("KiroQuestions.registerE
   function* ({
     runtime,
     requestUserInput,
-  }: Pick<AcpAdapterV2ExtensionContext, "runtime" | "requestUserInput">) {
+  }: Pick<AcpAdapterExtensionContext, "runtime" | "requestUserInput">) {
     yield* runtime.handleExtRequest("_kiro/userInput", KiroQuestion, (params, requestContext) =>
       Effect.gen(function* () {
         if (params.question.trim().length === 0) return { action: "dismissed" };

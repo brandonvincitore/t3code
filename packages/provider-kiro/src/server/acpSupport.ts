@@ -1,7 +1,6 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { ProviderApprovalOption, RuntimeMode } from "@t3tools/contracts";
+import type { ProviderApprovalOption, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { KiroSettings } from "../settings.ts";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -47,21 +46,7 @@ export const KIRO_MODEL_CONFIG_ID = "model";
  */
 export const KIRO_EFFORT_CONFIG_ID = "effortLevel";
 
-/**
- * Kiro's agent session option. Kiro V3 offers its agents (the bundled ones,
- * `~/.kiro/agents`, and the workspace's `.kiro/agents`) as the choices of its
- * `mode` select, and the thread's choice is stored under the same id.
- */
-export const KIRO_AGENT_CONFIG_ID = "mode";
-
-/**
- * Auto selects native Approve for Me; availability is verified in the foreground session.
- */
-export const KIRO_SUPPORTED_RUNTIME_MODES = [
-  "approval-required",
-  "full-access",
-  "auto",
-] as const satisfies ReadonlyArray<RuntimeMode>;
+export { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 
 /**
  * Autopilot is on only for an unrestricted Full access thread. An explicit
@@ -305,7 +290,7 @@ export const makeKiroAcpRuntime = Effect.fn("KiroAcpSupport.makeKiroAcpRuntime")
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { settings, environment, nativeAuto, inheritEnvironment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

@@ -1,7 +1,8 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { NativeHistorySyncResult } from "@t3tools/contracts";
-import type { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { NativeHistorySyncResult } from "@t3tools/contracts/nativeHistory";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { AtomRegistry } from "effect/reactivity";
 import type { KiroMemoryActions } from "./kiroMemory.ts";
 import type { createServerEnvironmentAtoms } from "./state/server.ts";
@@ -165,7 +166,7 @@ export function makeKiroMcpActions(input: {
 
 export function nativeHistorySyncMessage(
   result: NativeHistorySyncResult,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (result.status) {
     case "synced":

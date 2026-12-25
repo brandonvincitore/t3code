@@ -1,7 +1,9 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
@@ -28,7 +30,11 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatUsageContractMismatch,
+  formatCacheSavings,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import {
   msg,
   T,
@@ -59,7 +65,8 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
-import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -265,6 +272,7 @@ function UsageScreen(props: {
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),
   };
+  const symbolOf = useEnvironmentSymbol();
   const filterMenu = {
     title: showingLimits ? gt`Filter usage environments` : gt`Filters`,
     icon:
@@ -281,6 +289,7 @@ function UsageScreen(props: {
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
         title: environment.label,
+        icon: symbolOf(environment.environmentId),
         subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
@@ -317,10 +326,7 @@ function UsageScreen(props: {
             ) : undefined
           }
         >
-          <View
-            className={showingLimits ? "w-full gap-1 self-center" : "w-full gap-4 self-center"}
-            style={{ maxWidth: MAX_CONTENT_WIDTH }}
-          >
+          <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (
@@ -759,6 +765,7 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
@@ -784,9 +791,9 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Cache savings`}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+          value={formatCacheSavings(merged.costQuality, m, locale)}
           detail={
-            merged.costUsd > 0
+            merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
               ? gt`${{
                   ratio: new Intl.NumberFormat(locale, {
                     minimumFractionDigits: 1,

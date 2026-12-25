@@ -1,4 +1,4 @@
-import { AcpRegistryListSessionsResult, AcpRegistryOperationError } from "@t3tools/contracts";
+import { AcpRegistryListSessionsResult, AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
 import type { KiroSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,8 +1,4 @@
-import {
-  KiroPowersError,
-  type KiroPowersController,
-  type KiroPowersState,
-} from "@t3tools/contracts";
+import { KiroPowersError, type KiroPowersController, type KiroPowersState } from "@t3tools/contracts/kiroPowers";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import type { KiroSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -1,4 +1,4 @@
-import { MANAGED_POLICY_SCHEMA_URL, ManagedUpdatesPolicy } from "@t3tools/contracts";
+import { MANAGED_POLICY_SCHEMA_URL, ManagedUpdatesPolicy } from "@t3tools/contracts/managedPolicy";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 

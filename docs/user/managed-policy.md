@@ -48,6 +48,33 @@ Use **one** source per machine (having both a native policy and a policy file pr
 - **Windows GPO**: Generate `windows/t3code.admx` and `windows/en-US/t3code.adml` with `t3 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → T3 Code**, set **Organization**, run `gpupdate /target:computer /force`, and restart T3 Code.
 - **Windows registry**: Set `Policy` (`REG_SZ`) to single-line JSON (do not mix with GPO template values).
 
+## Host the policy remotely
+
+Deploy a pointer once, then change the policy by replacing one file on a web server:
+
+1. Create a signing key: `openssl genpkey -algorithm ed25519 -out key.pem`, then `openssl pkey -in key.pem -pubout`. Keep `key.pem` private.
+2. Sign the policy and publish the result at an `https` URL that needs no sign-in and does not redirect: `t3 policy sign policy.json --key key.pem --url https://it.example.com/t3.jwt > t3.jwt`.
+3. Deploy this pointer in any location above, except the Windows GPO template: use the registry `Policy` value or the policy file there. It cannot hold `settings` or `limits` of its own. `t3 policy check` on the pointer confirms that the published policy works.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Example Corp",
+  "remote": {
+    "url": "https://it.example.com/t3.jwt",
+    "publicKeys": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"]
+  }
+}
+```
+
+T3 Code downloads the policy every time it starts. If it cannot download or use it, it applies the last copy that worked. With no such copy, it **refuses to start**, so make sure each machine can reach the URL the first time.
+
+To start without restrictions in that case instead, add `"required": false` to `remote`. Do not use this when the policy is a security control: the saved copy is in the user's home folder, so a user who deletes it and blocks the URL gets around the policy.
+
+T3 Code also accepts any earlier policy you signed for the same URL. To retire one, sign with a new key and remove the old key from the pointer.
+
+To change the signing key, deploy both public keys in `publicKeys`, publish a policy signed with the new key, then remove the old one. Versions without remote policy support refuse to start with a pointer, so update T3 Code first.
+
 ## Check what the server loaded
 
 Run `t3 policy show` as the user running T3 Code to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `t3 service restart`. Removing a policy restores the user's own saved settings.
@@ -69,6 +96,7 @@ Key constraints:
 - `observability` (OTLP endpoints) cannot be managed by policy.
 - Manage `idleCompaction` (not legacy `compactIdleThreads`).
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
+- A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
 
 ## Limits
 
@@ -114,7 +142,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Other capabilities
 
-- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and directly configured MCP servers remain available. The Labs MCP gateway for T3-managed server sign-ins also turns off because it uses built-in MCP session credentials. T3 operations that use a linked environment’s MCP connection, including cross-environment thread reads and pairing through a saved peer link, are unavailable while the policy applies. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
+- `t3McpServer: false` turns off the built-in MCP server for every client of this host, including provider sessions and external MCP clients. Kiro receives no built-in server entry or T3 system instructions. Kiro-managed servers and directly configured MCP servers remain available. The MCP gateway for T3-managed server sign-ins also turns off because it uses built-in MCP session credentials. T3 operations that use a linked environment’s MCP connection, including cross-environment thread reads and pairing through a saved peer link, are unavailable while the policy applies. Deploy the policy to each server host and restart it. To restore the integration, remove the limit and restart again. A resumed Kiro conversation can still contain instructions from earlier turns. Start a new thread for a history free of those instructions.
 - `scheduledTasks: false` stops timer, manual and webhook runs of scheduled tasks. Existing tasks can still be disabled, edited or deleted.
 - `snapShot: false` turns off desktop SnapShots. Removing the limit restores the user’s saved preference.
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
@@ -122,11 +150,12 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
 - `worktreeLayoutCommands: false`: Disables `t3.json` `worktreeLayout` `create`/`remove` commands.
 - `linkedEnvironments: false`: Disables [linked environments](remote-access.md), including existing links: T3 Code stops reading, waiting on, or interrupting threads through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
+- `mcpGateway: false`: Leaves [MCP](tools.md) sign-in to the agents, and starts T3 Code's command servers with every Claude session. Policies that lock the older `mcpGatewayEnabled` setting to `false` keep working and mean the same.
 - `telemetry: false`: Disables product usage data and relay tracing for the server, desktop app, and server-opened browsers (does not control `app.t3.codes` or mobile).
 
 ### Providers
 
-- `providers.allowedDrivers`: Allowlist of driver IDs (`codex`, `claudeAgent`, `cursor`, `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`). Use `cursor` for Grok Build. The `grok` ID belongs to the retired ACP integration.
+- `providers.allowedDrivers`: Allowlist of driver IDs (`codex`, `claudeAgent`, `cursor`, `opencode`, `githubCopilot`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`). Use `cursor` for Grok Build. The `grok` ID belongs to the retired ACP integration.
 - `providers.instances`: Sets or locks (`"locked": true`) fields across all instances of a driver (e.g., Bedrock/gateway env vars, `binaryPath`, `launchArgs`). Locking `codex` (or using `maxRuntimeMode`) disables ChatGPT-managed Codex; locking `opencode` disables external `serverUrl`.
 
 - `providers.installs: false` prevents T3 from installing or updating provider software, including ACP Registry agents. Existing provider sign-in stays available. Prepare registry agents before enabling this restriction so T3 can reuse their installed launch metadata.

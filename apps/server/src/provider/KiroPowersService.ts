@@ -1,10 +1,4 @@
-import {
-  KiroPowersError,
-  type KiroPowersInput,
-  type KiroPowersInstallInput,
-  type KiroPowersRemoveInput,
-  type KiroPowersState,
-} from "@t3tools/contracts";
+import { KiroPowersError, type KiroPowersInput, type KiroPowersInstallInput, type KiroPowersRemoveInput, type KiroPowersState } from "@t3tools/contracts/kiroPowers";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

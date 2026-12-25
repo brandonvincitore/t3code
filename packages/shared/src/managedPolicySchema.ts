@@ -1,4 +1,4 @@
-import { MANAGED_POLICY_SCHEMA_URL, ManagedPolicyDocument } from "@t3tools/contracts";
+import { MANAGED_POLICY_SCHEMA_URL, ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as Schema from "effect/Schema";
 
 export function buildManagedPolicyJsonSchema(): Record<string, unknown> {

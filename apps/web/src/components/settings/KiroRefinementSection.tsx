@@ -1,11 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { makeKiroResourceActions } from "@t3tools/client-runtime/kiro-actions";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  KiroPowersState,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { KiroPowersState } from "@t3tools/contracts/kiroPowers";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { serverEnvironment } from "../../state/server";

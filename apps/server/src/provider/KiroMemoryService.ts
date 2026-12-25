@@ -1,17 +1,4 @@
-import {
-  KiroMemoryError,
-  type KiroMemoryCreateInput,
-  type KiroMemoryCreateResult,
-  type KiroMemoryDeleteResult,
-  type KiroMemoryGetInput,
-  type KiroMemoryGetResult,
-  type KiroMemoryListInput,
-  type KiroMemoryListResult,
-  type KiroMemorySyncStatus,
-  type KiroMemoryTarget,
-  type KiroMemoryUpdateInput,
-  type KiroMemoryUpdateResult,
-} from "@t3tools/contracts";
+import { KiroMemoryError, type KiroMemoryCreateInput, type KiroMemoryCreateResult, type KiroMemoryDeleteResult, type KiroMemoryGetInput, type KiroMemoryGetResult, type KiroMemoryListInput, type KiroMemoryListResult, type KiroMemorySyncStatus, type KiroMemoryTarget, type KiroMemoryUpdateInput, type KiroMemoryUpdateResult } from "@t3tools/contracts/kiroMemory";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

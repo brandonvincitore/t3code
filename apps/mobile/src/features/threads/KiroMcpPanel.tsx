@@ -1,4 +1,4 @@
-import type { KiroMcpStatus } from "@t3tools/contracts";
+import type { KiroMcpStatus } from "@t3tools/contracts/kiroMcp";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

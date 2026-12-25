@@ -1,5 +1,6 @@
 import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
-import type { ProviderOptionDescriptor, ServerProviderSkill } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import type { KiroSettings } from "../settings.ts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";

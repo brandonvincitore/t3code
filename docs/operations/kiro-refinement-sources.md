@@ -542,3 +542,37 @@ The upstream localization work retains the fork's managed-policy controls, workf
 steps and plans, and credit-only Kiro billing. Device-key renewal and remote
 loopback previews arrive through upstream history. Live relay, tunnel,
 mixed-version, and physical-device behavior remain runtime qualifications.
+
+### December 25 manual upstream refresh
+
+The integration cutoff is upstream
+[`8582625e74f3bee030d3cbfea3b340fc3851cd8c`](https://github.com/pingdotgg/t3code/commit/8582625e74f3bee030d3cbfea3b340fc3851cd8c),
+committed December 25, 2026 at 19:31:09 UTC. The starting fork heads were
+[`4b9389b5a9fb7da2f03feec0ab9a3f94a20efbe2`](https://github.com/brandonvincitore/t3code/commit/4b9389b5a9fb7da2f03feec0ab9a3f94a20efbe2)
+on main (November 22 at 22:44:39 UTC) and
+[`423fe887333bcfda4ba6bbc2875d1f26de3b651e`](https://github.com/brandonvincitore/t3code/commit/423fe887333bcfda4ba6bbc2875d1f26de3b651e)
+on refinement (December 14 at 05:46:46 UTC). All times use the Git committer date.
+The source pins, authors and fork integration commits above remain historical
+attribution.
+
+| Fork behavior | Upstream implementation at the cutoff | Integration |
+| --- | --- | --- |
+| Exact whitespace paths and fresh-context fork traversal | [#37879](https://github.com/pingdotgg/t3code/pull/37879) and [#42114](https://github.com/pingdotgg/t3code/pull/42114) | Exact paths retain trailing spaces. Bounded inherited history stops at the latest fresh-context boundary. |
+| Slash-command attachment deferral | [#59911](https://github.com/pingdotgg/t3code/pull/59911) and the cutoff's `ProviderTurnStartService` | Native slash commands and compaction defer carried attachments. Ordinary prompts still budget and carry pending attachments from both recovery and provider switches. |
+| Buffered wakes and portable native-fork fallback | Indexed upstream turn-start reads, [#63281](https://github.com/pingdotgg/t3code/pull/63281) and [#63958](https://github.com/pingdotgg/t3code/pull/63958) | Keeps the fork's narrow wake index and skips consuming pending context or restart notices on replay-only wakes. Portable fallback still commits against the current start attempt. |
+| Workflow step cancellation after restart | [#65324](https://github.com/pingdotgg/t3code/pull/65324), [#63261](https://github.com/pingdotgg/t3code/pull/63261) and [#64395](https://github.com/pingdotgg/t3code/pull/64395) | Uses the stopped step's original run and its continuation chain even when steps share a thread. Kiro's native workflow metadata, steps and wakes stay in the Kiro adapter. |
+| Opening and reading an existing ACP import | [#65499](https://github.com/pingdotgg/t3code/pull/65499) and [#65604](https://github.com/pingdotgg/t3code/pull/65604) | Keeps the original binding if the first native load fails without an available history copy. A resume-only connection leaves a transcript import retryable. Kiro's export path keeps its own capture receipts, lease checks, and same-session replay suppression. |
+| Runtime instructions and general text generation | [#64752](https://github.com/pingdotgg/t3code/pull/64752) and [#65688](https://github.com/pingdotgg/t3code/pull/65688) | Combines native instruction delivery receipts with Kiro invalidation and reload ownership. Kiro still offers title-only generation with account prices, while general text generation remains disabled. |
+| Managed provider and MCP controls | [#62725](https://github.com/pingdotgg/t3code/pull/62725) and [#64068](https://github.com/pingdotgg/t3code/pull/64068) | Keeps separate controls for the built-in T3 MCP server and the provider-facing gateway. Retains inspection, schema, scheduled-task and SnapShots limits, installation restrictions, and the ACP Registry allowlist. |
+| OAuth and provider preferences | [#63065](https://github.com/pingdotgg/t3code/pull/63065), [#64123](https://github.com/pingdotgg/t3code/pull/64123) and [#65712](https://github.com/pingdotgg/t3code/pull/65712) | Preserves shared sign-in and catalog behavior alongside Kiro-owned setup, per-instance credentials, and workspace-specific models, agents, skills and effort. |
+
+The fork retains Kiro enterprise account discovery with the native CLI, native
+history export and catch-up, owned forks and idle handoff, Specs editing and
+task checkboxes, Powers, Memory, custom workflow preferences, native questions
+and forms, and advertised Approve for Me under managed permissions. Shared ACP
+context telemetry and compaction coexist with Kiro's model-bound context. Kiro
+credits stay separate from token and USD usage, including stopped-turn receipts
+and the December scan-cache upgrade. The December built-in MCP policy also gates
+tool and prompt delivery when built-in access is disabled. Web, desktop, and
+mobile receive the shared upstream settings and reconnect changes while retaining
+their existing Kiro entry points.

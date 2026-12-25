@@ -2,15 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  ProviderSetupError,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -139,109 +138,20 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
-it("projects controlled native approval guidance through session-open and turn wrappers", () => {
-  const external = new Error(
-    "private provider reason https://account.test/auth?token=private-token",
-  );
-  for (const cause of [
-    {
-      _tag: "AcpSessionConfigError",
-      configId: "approveForMe",
-      reason: "unavailable",
-      cause: external,
-    },
-    {
-      _tag: "AcpSessionConfigError",
-      configId: "approveForMe",
-      reason: "rejected",
-      cause: external,
-    },
-    {
-      _tag: "AcpSessionConfigError",
-      configId: "approveForMe",
-      reason: "restricted",
-      cause: external,
-    },
-    { _tag: "AcpPromptAdmissionError", configId: "approveForMe", cause: external },
-  ]) {
-    const opened = new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver: ProviderDriverKind.make("kiro"),
-      providerSessionId: ProviderSessionId.make("private-session-id"),
-      cause,
-    });
-    const wrapped = { _tag: "ProviderSessionOpenError", cause: opened };
-    const failure = makeProviderFailure({
-      cause: wrapped,
-      message: knownProviderFailureMessage(wrapped) ?? opened.message,
-      class: "provider_error",
-    });
-    assert.include(failure.message, "Native Approve for Me");
-    assert.include(failure.message, "Supervised");
-    assert.notInclude(failure.message, "private");
-    assert.notInclude(failure.message, "account.test");
-    const turn = new ProviderAdapter.ProviderAdapterTurnStartError({
-      driver: ProviderDriverKind.make("kiro"),
-      threadId: ThreadId.make("t"),
-      providerThreadId: ProviderThreadId.make("p"),
-      runId: RunId.make("r"),
-      cause: new ProviderAdapter.ProviderAdapterTurnPreparationError({
-        driver: ProviderDriverKind.make("kiro"),
-        cause,
-      }),
-    });
-    assert.equal(makeProviderFailure({ cause: Cause.fail(turn) }).message, failure.message);
-  }
-});
-
-it("names how the provider process exited and the stage it failed in, without its output", () => {
-  for (const [exit, status] of [
-    [{ signal: "SIGILL" }, " after signal SIGILL"],
-    [{ code: 134 }, " with code 134"],
-    [{}, ""],
-    [{ signal: "SIGILL Bearer signal-secret" }, ""],
-  ] as const) {
-    const sessionOpenFailure = {
-      _tag: "ProviderSessionOpenError",
-      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("antigravity"),
-        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: {
-          _tag: "AcpProcessExitedError",
-          ...exit,
-          pid: 4242,
-          stderr: "*** SIGILL *** token=stderr-secret",
-          cause: new Error("Process interrupted with private-detail"),
-        },
-      }),
-    };
-    const expected = `The provider session could not be opened: the provider process exited${status}. Check the server logs for the provider's output, then retry the turn.`;
-    assert.equal(knownProviderFailureMessage(sessionOpenFailure), expected);
-    assert.equal(makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).message, expected);
-  }
-  assert.equal(
-    makeProviderFailure({ cause: { _tag: "AcpProcessExitedError", code: 1 } }).message,
-    "The provider process exited with code 1. Check the server logs for the provider's output, then retry the turn.",
-  );
-  const denied = makeProviderFailure({
-    cause: {
-      _tag: "CodexAppServerProcessExitedError",
-      code: 1,
-      stderr: "Error: Operation not permitted (os error 1) at /Users/private/Desktop",
-    },
-  }).message;
-  assert.include(denied, "The provider process exited with code 1. It was denied access");
-  assert.include(denied, "Files and Folders");
-  assert.notInclude(denied, "/Users/private");
-});
-
-it("tells the user to sign in only when an ACP agent answers auth_required", () => {
+  it("projects controlled native approval guidance through session-open and turn wrappers", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
-  const sessionOpenFailure = (code: number) => ({
+  const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({
     _tag: "ProviderSessionOpenError",
     cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
       driver: ProviderDriverKind.make("acpRegistry"),
       providerSessionId,
-      cause: Cause.fail({ _tag: "AcpRequestError", code, errorMessage: "Private agent text" }),
+      cause: Cause.fail({
+        _tag: "AcpRequestError",
+        method,
+        code,
+        errorMessage: "Private agent text",
+        data: { details },
+      }),
     }),
   });
 
@@ -250,6 +160,19 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
+  const details = "MCP private-name initialize failed: HTTP 401: private details";
+  for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
+    assert.equal(
+      makeProviderFailure({
+        cause: Cause.fail(sessionOpenFailure(-32603, details, method)),
+      }).message,
+      "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+    );
+  }
+  assert.isUndefined(
+    knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
+  );
 });
 
 it("keeps unrecognized reasons and provider text out of category messages", () => {

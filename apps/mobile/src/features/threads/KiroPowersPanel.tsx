@@ -1,4 +1,4 @@
-import type { KiroPowersState } from "@t3tools/contracts";
+import type { KiroPowersState } from "@t3tools/contracts/kiroPowers";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

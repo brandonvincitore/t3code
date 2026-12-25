@@ -1,8 +1,5 @@
-import type {
-  ModelCapabilities,
-  ProviderOptionDescriptor,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { buildSelectOptionDescriptor } from "@t3tools/provider-core/server/snapshotProbe";
 import { createModelCapabilities, formatModelSlugName } from "@t3tools/shared/model";
 import * as Option from "effect/Option";

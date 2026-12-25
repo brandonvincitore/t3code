@@ -1,4 +1,4 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as Operations from "@t3tools/provider-core/server/textGenerationOperations";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";

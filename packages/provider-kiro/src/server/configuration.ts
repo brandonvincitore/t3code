@@ -1,4 +1,5 @@
-import type { ProviderOptionDescriptor, ServerProvider } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { acpProviderOptionDescriptors } from "@t3tools/provider-acp/server/sessionConfig";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";

@@ -1,5 +1,5 @@
-import { KiroMcpError, type KiroMcpController, type KiroMcpStatus } from "@t3tools/contracts";
-import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/adapter";
+import { KiroMcpError, type KiroMcpController, type KiroMcpStatus } from "@t3tools/contracts/kiroMcp";
+import type { AcpAdapterExtensionContext } from "@t3tools/provider-acp/server/adapter";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -43,7 +43,7 @@ type Runtime = Pick<
   "request" | "handleExtRequest" | "handleExtNotification"
 >;
 type ExtensionContext = Pick<
-  AcpAdapterV2ExtensionContext,
+  AcpAdapterExtensionContext,
   "currentSessionId" | "handleSessionStarted"
 > & { readonly runtime: Runtime };
 type AttemptInput = Parameters<KiroMcpController["cancelSignIn"]>[0];

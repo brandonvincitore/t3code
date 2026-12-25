@@ -1,5 +1,5 @@
 import * as NodeZlib from "node:zlib";
-import { NativeHistoryReadError } from "@t3tools/contracts";
+import { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import * as Effect from "effect/Effect";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- type-only, to adapt a Node Readable into Effect.
 import type * as NodeStream from "node:stream";

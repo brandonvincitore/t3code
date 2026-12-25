@@ -1,4 +1,4 @@
-import { TurnItemId, type ThreadId } from "@t3tools/contracts";
+import { TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export const agentSessionImportTurnItemId = (threadId: ThreadId, index: number): TurnItemId =>
   TurnItemId.make(

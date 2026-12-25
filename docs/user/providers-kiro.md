@@ -7,8 +7,8 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 1. Install the Kiro CLI on the server machine:
    - macOS / Linux: `curl -fsSL https://cli.kiro.dev/install | bash`
    - Windows 11 (PowerShell): `irm 'https://cli.kiro.dev/install.ps1' | iex`
-2. Run `kiro-cli login` (or set `KIRO_API_KEY` in the instance's environment variables on Kiro Pro+).
-3. Open **Settings → Providers**. If Kiro is missing from the list, choose **Add provider → Show more → Kiro**. Set **Binary path** if `kiro-cli` (typically `~/.local/bin`) isn't on `PATH`.
+2. Run `kiro-cli login` or, on Kiro Pro+, choose **Use API key** in Kiro’s provider settings.
+3. Open **Settings → Providers**. If Kiro is missing from the list, choose **Add provider → Kiro**. Set **Command** if `kiro-cli` (typically `~/.local/bin`) isn't on `PATH`.
 
 ## Models and custom agents
 
@@ -64,7 +64,8 @@ and access from multiple clients.
 After continuing that session in the CLI, release its native lease in Kiro, then choose
 **Sync from Kiro** in the provider's Sessions section. This copies a stable saved snapshot into
 the existing T3 conversation without starting a native conversation or model. **Check history** checks
-for updates without copying them. The operation runs on the selected environment.
+for updates without copying them. On mobile, press and hold the session in **Native sessions** to
+open these actions. The operation runs on the selected environment.
 
 T3 never clears native leases, including stale or uncertain ones. Older histories need a verified
 native T3 turn boundary; without one, T3 keeps the timeline unchanged and reports ambiguity.
@@ -113,3 +114,7 @@ Switching out of Auto reopens the conversation with the classifier disabled. Kir
 - **Steering**: Text follow-ups join the running turn after the current step; messages with images restart the turn.
 - **Forking**: Uses Kiro's native conversation copy up to the selected message.
 - **Compaction**: Supports `/compact` as well as Kiro's automatic compaction.
+
+## Limitations
+
+- **Not supported**: T3 Code text generation (titles, commit messages, PR descriptions, branch names). Pick another provider for those in **Settings → Threads → Text generation model**.

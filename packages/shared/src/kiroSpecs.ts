@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 
 export type KiroSpecDocumentId = "bugfix" | "requirements" | "design" | "tasks";
 

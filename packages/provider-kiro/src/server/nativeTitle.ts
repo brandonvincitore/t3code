@@ -1,4 +1,4 @@
-import type { OrchestrationV2AppThread, OrchestrationV2ProviderThread } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread, OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AcpErrors from "effect-acp/errors";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 
 const decodeMethods = Schema.decodeUnknownOption(
   Schema.Struct({ kiro: Schema.Struct({ extensionMethods: Schema.Array(Schema.String) }) }),
@@ -52,7 +52,7 @@ export const initializeKiroThreadTitle = Effect.fn("Kiro.initializeThreadTitle")
   turn,
   observedTitle,
   onRenaming,
-}: Parameters<NonNullable<AcpAdapterV2Flavor["initializeThreadTitle"]>>[0] & {
+}: Parameters<NonNullable<AcpAdapterFlavor["initializeThreadTitle"]>>[0] & {
   readonly onRenaming?: (title: string) => Effect.Effect<boolean, AcpErrors.AcpError>;
 }) {
   const methods = Option.getOrUndefined(
@@ -123,7 +123,7 @@ const decodeRecord = Schema.decodeOption(Schema.fromJsonString(Record));
 const decodeReceipt = Schema.decodeOption(Schema.fromJsonString(Receipt));
 const encodeReceipt = Schema.encodeSync(Schema.fromJsonString(Receipt));
 const encodeIdentity = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-type Runtime = Parameters<NonNullable<AcpAdapterV2Flavor["initializeThreadTitle"]>>[0]["runtime"];
+type Runtime = Parameters<NonNullable<AcpAdapterFlavor["initializeThreadTitle"]>>[0]["runtime"];
 
 export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function* (
   instanceId: string,
@@ -366,7 +366,7 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
       }),
     );
   }, Effect.uninterruptible);
-  const observe: NonNullable<AcpAdapterV2Flavor["observeThreadTitle"]> = Effect.fn(
+  const observe: NonNullable<AcpAdapterFlavor["observeThreadTitle"]> = Effect.fn(
     "KiroNativeTitles.observe",
   )(
     function* ({ runtime, providerThread, title }) {
@@ -409,7 +409,7 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
           }),
     ),
   );
-  const initialize: NonNullable<AcpAdapterV2Flavor["initializeThreadTitle"]> = Effect.fn(
+  const initialize: NonNullable<AcpAdapterFlavor["initializeThreadTitle"]> = Effect.fn(
     "KiroNativeTitles.initialize",
   )(function* (input) {
     const owner = ownerFor(input.runtime, input.turn.providerThread);
@@ -461,7 +461,7 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
       ),
     );
   });
-  const synchronize: NonNullable<AcpAdapterV2Flavor["syncGeneratedTitle"]> = Effect.fn(
+  const synchronize: NonNullable<AcpAdapterFlavor["syncGeneratedTitle"]> = Effect.fn(
     "KiroNativeTitles.synchronize",
   )(function* (input) {
     const owner = ownerFor(input.runtime, input.providerThread);

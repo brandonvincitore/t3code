@@ -5,8 +5,8 @@ import * as Fiber from "effect/Fiber";
 import type * as AcpErrors from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/compat";
 import type {
-  AcpAdapterV2ExtensionContext,
-  AcpAdapterV2WorkflowUpdate,
+  AcpAdapterExtensionContext,
+  AcpAdapterWorkflowUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import {
   decodeKiroWorkflowEvent,
@@ -35,11 +35,11 @@ function setup(
   methods: ReadonlyArray<string> = ["_kiro/workflow/cancel"],
   support = makeKiroWorkflowSupport(),
 ) {
-  const updates: AcpAdapterV2WorkflowUpdate[] = [];
+  const updates: AcpAdapterWorkflowUpdate[] = [];
   const requests: Array<{ method: string; params: unknown }> = [];
   const handlers = new Map<string, (params: unknown) => Effect.Effect<void, AcpErrors.AcpError>>();
   const background: Array<Effect.Effect<void, AcpErrors.AcpError>> = [];
-  let started: Parameters<AcpAdapterV2ExtensionContext["handleSessionStarted"]>[0] | undefined;
+  let started: Parameters<AcpAdapterExtensionContext["handleSessionStarted"]>[0] | undefined;
   let response: unknown = { ok: true };
   let accepted = true;
   const responses = new Map<string, unknown>();

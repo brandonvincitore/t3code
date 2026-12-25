@@ -1,12 +1,21 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
-  isDelegatedAppThread,
-  isOrchestrationV2WorkActive,
   CommandId,
   type EventId,
-  type ModelSelection,
   type NodeId,
+  type ProviderSessionId,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
@@ -19,14 +28,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderSessionId,
-  type ProviderThreadId,
-  type ProviderTurnId,
-  RunId,
-  RunAttemptId,
-  ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -51,11 +53,17 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
@@ -96,7 +104,7 @@ export interface InheritedBackgroundTurnItemRoute {
 }
 
 type ProviderTerminalEvent = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterEvent,
   { readonly type: "turn.terminal" }
 >;
 
@@ -173,6 +181,11 @@ const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "dynamic_tool",
 ]);
 
+type WorktreeHandoffTool = {
+  readonly item: OrchestrationV2TurnItem;
+  readonly node: OrchestrationV2ExecutionNode | undefined;
+};
+
 type OpenRunOwnedSubagentProjection = {
   readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
   readonly turnItems: ReadonlyMap<NodeId, SubagentTurnItem>;
@@ -202,14 +215,17 @@ function isRunOwnedSubagentTerminalStatus(
   return status === "interrupted" || status === "failed" || status === "cancelled";
 }
 
-function streamedThreadId(event: ProviderAdapter.ProviderAdapterV2Event): ThreadId | null {
+function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId | null {
   if (event.type === "message.updated") return event.message.threadId;
   if (event.type === "turn_item.updated") return event.turnItem.threadId;
   return null;
 }
 
 function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
-  return terminal.status === "failed" && terminal.childTurnsContinue === true;
+  return (
+    (terminal.status === "failed" || terminal.status === "interrupted") &&
+    terminal.childTurnsContinue === true
+  );
 }
 
 function emptyOpenRunOwnedSubagentProjection(): OpenRunOwnedSubagentProjection {
@@ -427,7 +443,7 @@ export function makeProviderSnapshotFilter(
     readonly threadId: ThreadId;
     readonly runId: OrchestrationV2Run["id"] | null;
   }) => item.runId === identity.runId || threads.has(item.threadId);
-  return (event: ProviderAdapter.ProviderAdapterV2Event) => {
+  return (event: ProviderAdapter.ProviderAdapterEvent) => {
     // Once the root ends, even a rejected event can wake a pending background-work check.
     if (ended) return true;
     switch (event.type) {
@@ -461,7 +477,7 @@ export function makeProviderSnapshotFilter(
 }
 
 export function routeProviderEvent(
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   input: ProviderEventRouteIdentity,
   state: ProviderEventRoutingState,
 ): readonly [boolean, ProviderEventRoutingState] {
@@ -499,6 +515,7 @@ export function routeProviderEvent(
         event.appThread.lineage.parentThreadId !== null &&
         ownsThread(event.appThread.lineage.parentThreadId) &&
         (!state.rootTurnEnded ||
+          event.runId === input.runId ||
           state.workflowMemberParents.get(event.appThread.id) ===
             event.appThread.lineage.parentThreadId);
       if (!isOwnedSubagent) {
@@ -704,7 +721,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
-  readonly session: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly session: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly run: OrchestrationV2Run;
   readonly rootNode: OrchestrationV2ExecutionNode;
   readonly checkpointScope: OrchestrationV2CheckpointScope;
@@ -720,14 +737,21 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
     unknown
   >;
+  /** Work can end between the snapshot in `providerThread` and the turn's start. */
+  readonly loadPendingBackgroundTasks?: () => Effect.Effect<
+    OrchestrationV2ProviderThread["pendingBackgroundTasks"]
+  >;
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
-  readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterV2TurnInput["readLatestProviderTurnOrdinal"];
+  readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
+  readonly loadWorktreeHandoffTool?: (
+    providerTurnId: ProviderTurnId,
+  ) => Effect.Effect<WorktreeHandoffTool | undefined>;
   /** Restores inline context handoffs if the provider drops this turn's prompt before persisting it. */
   readonly loadDroppedInlineHandoffs?: () => Effect.Effect<
     ReadonlyArray<OrchestrationV2ContextHandoff>,
@@ -745,19 +769,19 @@ export interface RunExecutionServiceV2StartRootRunInput {
    * Prepares a fresh native session after a failed load. Ownership moves before the replacement prompt starts.
    */
   readonly recoverLostNativeSession?: (
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-    error: ProviderAdapter.ProviderAdapterV2Error,
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+    error: ProviderAdapter.ProviderAdapterError,
   ) => Effect.Effect<
     | {
         readonly providerThread: OrchestrationV2ProviderThread;
-        readonly start: Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+        readonly start: Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
       }
     | undefined,
-    ProviderAdapter.ProviderAdapterV2Error
+    ProviderAdapter.ProviderAdapterError
   >;
-  readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
 
 type StartOwnerKey = {
@@ -868,8 +892,8 @@ export class RunExecutionServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   RunExecutionServiceV2,
   never,
-  | ThreadCommandExecutor.ThreadCommandExecutor
   | ProjectionStore.ProjectionStoreV2
+  | DelegateLaunches.DelegateLaunches
   | CheckpointService.CheckpointServiceV2
   | ThreadViewers
   | EventSink.EventSinkV2
@@ -880,11 +904,14 @@ export const layer: Layer.Layer<
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const owners = new Map<string, StartOwner>();
     const ownerId = (key: StartOwnerKey) =>
@@ -899,7 +926,10 @@ export const layer: Layer.Layer<
         runId: owner.input.run.id,
         attemptId: owner.input.attemptId,
       };
-      if (owners.get(ownerId(key)) === owner) owners.delete(ownerId(key));
+      if (owners.get(ownerId(key)) === owner) {
+        owners.delete(ownerId(key));
+        yield* launches.finish(key.attemptId, false);
+      }
       yield* owner.unsubscribeClosed ?? Effect.void;
       yield* Deferred.succeed(owner.terminal, undefined);
     }, Effect.uninterruptible);
@@ -919,6 +949,35 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // A stalled read (an unresponsive mount) must not hold the run's event stream.
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
+        Effect.forkDetach,
+        Effect.flatMap((read) =>
+          Fiber.join(read).pipe(
+            Effect.timeoutOption("2 seconds"),
+            Effect.tap((sizes) =>
+              Option.isNone(sizes) ? Effect.forkDetach(Fiber.interrupt(read)) : Effect.void,
+            ),
+          ),
+        ),
+        Effect.map(Option.getOrUndefined),
+      );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -936,6 +995,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly handoffTool?: WorktreeHandoffTool;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
@@ -1067,6 +1127,34 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+        // Detaching can interrupt the tool before it can report success. Commit its outcome
+        // with the handoff run so a racing Stop rejects both updates together.
+        const handoffEvents: Array<OrchestrationV2DomainEvent> = [];
+        if (input.handoffTool !== undefined) {
+          const { item, node } = input.handoffTool;
+          const common = {
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+          };
+          if (node !== undefined) {
+            handoffEvents.push({
+              ...common,
+              id: yield* allocateEventId(),
+              type: "node.updated",
+              nodeId: node.id,
+              payload: { ...node, status: "completed", completedAt },
+            });
+          }
+          handoffEvents.push({
+            ...common,
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            payload: { ...item, status: "completed", completedAt, updatedAt: completedAt },
+          });
+        }
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1092,6 +1180,7 @@ export const layer: Layer.Layer<
           ],
           events: [
             ...cascadedSubagentEvents,
+            ...handoffEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1288,6 +1377,12 @@ export const layer: Layer.Layer<
           status: input.terminal.status,
           completedAt,
           childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          ...(input.terminal.failure == null
+            ? {}
+            : {
+                failureClass: input.terminal.failure.class,
+                failureCode: input.terminal.failure.code,
+              }),
         });
         yield* input.refreshAfterTurn;
         return true;
@@ -1345,7 +1440,7 @@ export const layer: Layer.Layer<
           if (turn === undefined) return;
           if (!(yield* Deferred.isDone(owner.nativeTerminal))) {
             const target = owner.turn ?? turn;
-            const matches = yield* threadDispatch
+            const matches = yield* threadCommands
               .withLock(
                 key.threadId,
                 Effect.gen(function* () {
@@ -1592,6 +1687,11 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
+        const loadProviderThread = Effect.gen(function* () {
+          if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
+          const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
+          return { ...input.providerThread, pendingBackgroundTasks };
+        });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
             Effect.map(
@@ -1628,7 +1728,7 @@ export const layer: Layer.Layer<
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
-                providerThread: input.providerThread,
+                providerThread: yield* loadProviderThread,
                 attempt: input.attempt,
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
@@ -1802,6 +1902,8 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const usage = makeTurnUsageCheckpoints();
+        // The turn and threshold whose background compaction trigger was last stored at once.
+        let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -1822,6 +1924,12 @@ export const layer: Layer.Layer<
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
             function* (settledTerminal: ProviderTerminalEvent) {
+              const completingHandoff =
+                terminal.status === "interrupted" && settledTerminal.status === "completed";
+              const handoffTool =
+                completingHandoff && input.loadWorktreeHandoffTool !== undefined
+                  ? yield* input.loadWorktreeHandoffTool(terminal.providerTurnId)
+                  : undefined;
               const restoredHandoffs =
                 settledTerminal.promptDropped === true &&
                 input.loadDroppedInlineHandoffs !== undefined
@@ -1842,7 +1950,7 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested: settledTerminal !== terminal,
+                        unlessInterruptRequested: completingHandoff,
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1855,6 +1963,7 @@ export const layer: Layer.Layer<
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
+                ...(handoffTool === undefined ? {} : { handoffTool }),
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
@@ -2005,7 +2114,7 @@ export const layer: Layer.Layer<
         );
         // Runs for every provider event, including streamed text updates; avoid a per-event span.
         const trackChildLifecycle = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterV2Event,
+          event: ProviderAdapter.ProviderAdapterEvent,
           deliverable: boolean,
         ) {
           const routing = yield* Ref.get(eventRouting);
@@ -2226,8 +2335,54 @@ export const layer: Layer.Layer<
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
         // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
+        // A finished reply records its images' sizes once, so clients reserve their space on
+        // first render instead of resizing rows as each asset URL arrives.
+        const withMessageMediaSizes = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ) {
+          if (
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            !event.message.streaming &&
+            event.message.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
+            return mediaSizes === undefined
+              ? event
+              : { ...event, message: { ...event.message, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            !event.turnItem.streaming &&
+            event.turnItem.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(
+              event.turnItem.text,
+              input.checkpointScope.cwd,
+            );
+            return mediaSizes === undefined
+              ? event
+              : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            );
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
+          }
+          return event;
+        });
         const routeEvent = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterV2Event,
+          event: ProviderAdapter.ProviderAdapterEvent,
         ) {
           const previous = yield* Ref.get(eventRouting);
           const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
@@ -2305,10 +2460,11 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
+        const timedRetries = new Map<string, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterV2Event,
-          deliveredEvent: ProviderAdapter.ProviderAdapterV2Event,
+          event: ProviderAdapter.ProviderAdapterEvent,
+          deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
         ) {
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
           const isRootProviderThreadUpdate =
@@ -2365,6 +2521,38 @@ export const layer: Layer.Layer<
                   }
               : {}),
           });
+          if (
+            event.type === "turn.terminal" ||
+            (event.type === "turn_item.updated" && event.turnItem.type === "error")
+          ) {
+            for (const { event: stored } of storedEvents) {
+              if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
+                const cooldown = "modelCooldown" in event ? event.modelCooldown : undefined;
+                // The ingestor fills a missing reset from the hub's routes for this model.
+                const hubReset =
+                  event.type === "turn.terminal" &&
+                  event.status === "failed" &&
+                  !event.failure.resetAt
+                    ? stored.payload.failure.resetAt
+                    : undefined;
+                const modelCooldown =
+                  hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    : cooldown;
+                yield* launches.observe(input.run.providerInstanceId, stored.payload, {
+                  timedRetries,
+                  isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                  model:
+                    (event.type === "turn_item.updated" && event.retryModel) ||
+                    input.run.modelSelection.model,
+                  rateLimited: "rateLimited" in event && event.rateLimited === true,
+                  modelCooldown: modelCooldown
+                    ? { ...modelCooldown, model: input.run.modelSelection.model }
+                    : undefined,
+                });
+              }
+            }
+          }
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
@@ -2466,7 +2654,7 @@ export const layer: Layer.Layer<
           event,
           accepted,
         }: {
-          event: ProviderAdapter.ProviderAdapterV2Event;
+          event: ProviderAdapter.ProviderAdapterEvent;
           accepted: boolean;
         }) {
           if (!accepted) return;
@@ -2486,12 +2674,28 @@ export const layer: Layer.Layer<
             yield* Deferred.succeed(owner.accepted, event.providerTurn);
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
-            const immediate =
-              viewers.isViewed(input.run.threadId) ||
-              (input.session.prepareCompaction !== undefined &&
-                event.providerTurn.status === "running" &&
-                event.providerTurn.tokenUsage !== undefined &&
-                (yield* backgroundCompactionEnabled));
+            const tokenUsage = event.providerTurn.tokenUsage;
+            let crossesCompactionTrigger = false;
+            if (
+              input.session.prepareCompaction !== undefined &&
+              event.providerTurn.status === "running" &&
+              tokenUsage !== undefined &&
+              (yield* backgroundCompactionEnabled)
+            ) {
+              const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
+                ?.nativeId;
+              const threshold =
+                tokenUsage.autoCompactThreshold ??
+                (nativeThreadId == null
+                  ? undefined
+                  : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
+              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+                ? `${event.providerTurn.id}:${threshold}`
+                : undefined;
+              crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
+              compactionTrigger = trigger;
+            }
+            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
@@ -2520,11 +2724,16 @@ export const layer: Layer.Layer<
             );
             storedEventCount = stored;
             if (!owned) {
+              // Steering also supersedes an attempt. Only a recorded Stop should end its children.
+              const closeSession =
+                input.session.closeSessionOnStop === true &&
+                (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined;
               yield* Ref.get(latestProviderThread).pipe(
                 Effect.flatMap((providerThread) =>
                   input.session.interruptTurn({
                     providerThread,
                     providerTurnId: startedRootTurn.id,
+                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
                   }),
                 ),
                 Effect.catchCauseIf(
@@ -2586,6 +2795,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2599,8 +2809,8 @@ export const layer: Layer.Layer<
           yield* scheduleIdleFlush;
         });
         const ingestionQueue = yield* Queue.bounded<
-          ProviderAdapter.ProviderAdapterV2Event,
-          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          ProviderAdapter.ProviderAdapterEvent,
+          ProviderAdapter.ProviderAdapterError | Cause.Done
         >(64);
         const ingestionEnded = yield* Deferred.make<void>();
         let forwarding = true;
@@ -2622,7 +2832,8 @@ export const layer: Layer.Layer<
                   event.providerTurn.nativeTurnRef.driver === input.session.driver)
               ) {
                 owner.turn = event.providerTurn;
-                yield* Deferred.succeed(owner.accepted, event.providerTurn);
+                const firstAcceptance = yield* Deferred.succeed(owner.accepted, event.providerTurn);
+                if (firstAcceptance) yield* launches.accepted(input.attemptId);
               }
               if (
                 event.type === "turn.terminal" &&
@@ -2696,7 +2907,7 @@ export const layer: Layer.Layer<
             }),
           ),
         );
-        const nativeSourceFiber = yield* rawProviderEvents.pipe(
+        const consumeNativeEvents = rawProviderEvents.pipe(
           Stream.runForEach((event) =>
             Effect.suspend(() =>
               forwarding ? Queue.offer(ingestionQueue, event).pipe(Effect.asVoid) : Effect.void,
@@ -2713,11 +2924,12 @@ export const layer: Layer.Layer<
               Queue.end(ingestionQueue).pipe(Effect.andThen(Deferred.await(ingestionEnded))),
           }),
           Effect.ensuring(eventSubscription.close),
-          Effect.forkIn(scope),
         );
-        const providerEventFiber = yield* eventSink
+        const consumeProviderEvents = eventSink
           .consumeProviderEvents(
+            // Image reads must complete before the event enters a shared provider commit.
             Stream.fromQueue(ingestionQueue).pipe(
+              Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2734,7 +2946,7 @@ export const layer: Layer.Layer<
             // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
             // Untraced: it runs for every snapshot.
             Effect.fnUntraced(function* (
-              event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
+              event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
@@ -2793,6 +3005,7 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   ingestionFailed = true;
                   if (owner.cleanupState !== undefined) return;
+                  yield* launches.finish(input.attempt.id, false);
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2839,7 +3052,7 @@ export const layer: Layer.Layer<
                       ),
                     );
                     if (handedOff) {
-                      // Its tool calls, the handoff's own among them, died with that process.
+                      // Any other open tools died with the process.
                       yield* endWorkLostAfterRootRun(completedAt);
                       return;
                     }
@@ -3009,25 +3222,40 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(Deferred.succeed(ingestionEnded, undefined)),
+          );
+        const startConsumers = Effect.gen(function* () {
+          const nativeSourceFiber = yield* consumeNativeEvents.pipe(
+            Effect.interruptible,
+            Effect.forkIn(scope, { startImmediately: true }),
+          );
+          const providerEventFiber = yield* consumeProviderEvents.pipe(
+            Effect.interruptible,
+            Effect.forkIn(scope, { startImmediately: true }),
+          );
+          owner.stopConsumer = Fiber.interrupt(providerEventFiber).pipe(Effect.asVoid);
+          yield* Fiber.await(providerEventFiber).pipe(
+            Effect.andThen(
+              Deferred.await(owner.terminal).pipe(
+                Effect.raceFirst(Deferred.await(owner.nativeTerminal)),
+              ),
+            ),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (ingestionFailed) owner.fiber?.interruptUnsafe();
+              }),
+            ),
+            Effect.andThen(releaseOwner(owner)),
+            Effect.andThen(Fiber.interrupt(nativeSourceFiber)),
+            Effect.interruptible,
             Effect.forkIn(scope),
           );
-        owner.stopConsumer = Fiber.interrupt(providerEventFiber).pipe(Effect.asVoid);
-        yield* Fiber.await(providerEventFiber).pipe(
-          Effect.andThen(
-            Deferred.await(owner.terminal).pipe(
-              Effect.raceFirst(Deferred.await(owner.nativeTerminal)),
-            ),
-          ),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              if (ingestionFailed) owner.fiber?.interruptUnsafe();
-            }),
-          ),
-          Effect.andThen(releaseOwner(owner)),
-          Effect.andThen(Fiber.interrupt(nativeSourceFiber)),
-          Effect.forkIn(scope),
+          return providerEventFiber;
+        });
+        const stopUnclaimed = Effect.suspend(() =>
+          (owner.stopConsumer ?? Effect.void).pipe(Effect.andThen(releaseOwner(owner))),
         );
-        const stopUnclaimed = owner.stopConsumer.pipe(Effect.andThen(releaseOwner(owner)));
+        let claimed = false;
+        let reused = false;
 
         // A provider turn is a sign that the session is still alive. Keep
         // its already-issued MCP credential valid even when the agent goes
@@ -3038,232 +3266,257 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        yield* touchMcpCredential.pipe(Effect.onInterrupt(() => stopUnclaimed));
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
-        ).pipe(Effect.onInterrupt(() => stopUnclaimed));
-        const turnInput = {
-          appThread: input.appThread,
-          threadId: input.run.threadId,
-          runId: input.run.id,
-          runOrdinal: input.run.ordinal,
-          providerTurnOrdinal: input.providerTurnOrdinal,
-          ...(input.nativeThreadHasTurns === undefined
-            ? {}
-            : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
-          ...(input.run.restartContinuationOfRunId === undefined
-            ? {}
-            : {
-                restartContinuationOfRunId: input.run.restartContinuationOfRunId,
-              }),
-          attemptId: input.attemptId,
-          rootNodeId: input.rootNode.id,
-          providerThread: input.providerThread,
-          message: input.message,
-          modelSelection: input.modelSelection,
-          runtimePolicy: input.runtimePolicy,
-          ...(appContext.length === 0 ? {} : { appContext }),
-          ...(input.readLatestProviderTurnOrdinal === undefined
-            ? {}
-            : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
-        };
-        const { message: _message, ...resumeInput } = turnInput;
-        const startTurn = Effect.suspend(() =>
-          input.resume === true
-            ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: input.session.driver,
-                  threadId: input.run.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.run.id,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: input.session.driver,
-                    providerThreadId: input.providerThread.id,
-                  }),
-                }),
-              ))
-            : compact && compactThread !== undefined
-              ? compactThread(turnInput)
-              : input.session.startTurn(turnInput).pipe(
-                  Effect.catch((error) =>
-                    Effect.gen(function* () {
-                      if (
-                        input.recoverLostNativeSession === undefined ||
-                        owner.revoked ||
-                        (yield* Deferred.isDone(owner.accepted))
-                      )
-                        return yield* error;
-                      const recovery = yield* input.recoverLostNativeSession(turnInput, error);
-                      if (!recovery) return yield* error;
-                      const nativeThreadId =
-                        recovery.providerThread.nativeThreadRef?.nativeId ?? undefined;
-                      owner.input = {
-                        ...input,
-                        providerThread: recovery.providerThread,
-                        attempt: { ...input.attempt, nativeThreadId },
-                      };
-                      yield* Ref.set(latestProviderThread, recovery.providerThread);
-                      if (owner.revoked)
-                        return yield* new ProviderAdapter.ProviderAdapterTurnPreparationError({
-                          driver: input.session.driver,
-                          cause: "Run attempt stopped before the recovered session started.",
-                        });
-                      yield* recovery.start;
+        yield* Effect.acquireUseRelease(
+          startConsumers,
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              yield* touchMcpCredential;
+              const appContext = yield* McpAppModelContext.forProvider(
+                mcpAppModelContext,
+                input.run.threadId,
+              );
+              const providerThread = yield* loadProviderThread;
+              yield* Ref.update(latestProviderThread, (latest) =>
+                latest === input.providerThread ? providerThread : latest,
+              );
+              const turnInput = {
+                appThread: input.appThread,
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                runOrdinal: input.run.ordinal,
+                providerTurnOrdinal: input.providerTurnOrdinal,
+                ...(input.nativeThreadHasTurns === undefined
+                  ? {}
+                  : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
+                ...(input.run.restartContinuationOfRunId === undefined
+                  ? {}
+                  : {
+                      restartContinuationOfRunId: input.run.restartContinuationOfRunId,
                     }),
+                attemptId: input.attemptId,
+                rootNodeId: input.rootNode.id,
+                providerThread,
+                message: input.message,
+                modelSelection: input.modelSelection,
+                runtimePolicy: input.runtimePolicy,
+                ...(appContext.length === 0 ? {} : { appContext }),
+                ...(input.readLatestProviderTurnOrdinal === undefined
+                  ? {}
+                  : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
+              };
+              const { message: _message, ...resumeInput } = turnInput;
+              const startTurn = Effect.suspend(() =>
+                input.resume === true
+                  ? (input.session.resumeTurn?.({
+                      ...resumeInput,
+                      messageId: input.message.messageId,
+                    }) ??
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: input.session.driver,
+                        threadId: input.run.threadId,
+                        providerThreadId: input.providerThread.id,
+                        runId: input.run.id,
+                        cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+                          driver: input.session.driver,
+                          providerThreadId: input.providerThread.id,
+                        }),
+                      }),
+                    ))
+                  : compact && compactThread !== undefined
+                    ? compactThread(turnInput)
+                    : input.session.startTurn(turnInput).pipe(
+                        Effect.catch((error) =>
+                          Effect.gen(function* () {
+                            if (
+                              input.recoverLostNativeSession === undefined ||
+                              owner.revoked ||
+                              (yield* Deferred.isDone(owner.accepted))
+                            )
+                              return yield* error;
+                            const recovery = yield* input.recoverLostNativeSession(
+                              turnInput,
+                              error,
+                            );
+                            if (!recovery) return yield* error;
+                            const nativeThreadId =
+                              recovery.providerThread.nativeThreadRef?.nativeId ?? undefined;
+                            owner.input = {
+                              ...input,
+                              providerThread: recovery.providerThread,
+                              attempt: { ...input.attempt, nativeThreadId },
+                            };
+                            yield* Ref.set(latestProviderThread, recovery.providerThread);
+                            if (owner.revoked)
+                              return yield* new ProviderAdapter.ProviderAdapterTurnPreparationError(
+                                {
+                                  driver: input.session.driver,
+                                  cause:
+                                    "Run attempt stopped before the recovered session started.",
+                                },
+                              );
+                            yield* recovery.start;
+                          }),
+                        ),
+                      ),
+              );
+              const failBeforeNativeStart = Effect.fn("RunExecutionService.failBeforeNativeStart")(
+                function* (cause: Cause.Cause<unknown>) {
+                  yield* Fiber.interrupt(providerEventFiber);
+                  yield* writeFinalRunEvents({
+                    run: input.run,
+                    rootNode: input.rootNode,
+                    checkpointScope: input.checkpointScope,
+                    providerThread: yield* Ref.get(latestProviderThread),
+                    attempt: owner.input.attempt,
+                    writeIfRunCurrent: {
+                      activeAttemptId: input.attempt.id,
+                      expectedStatus: "running",
+                    },
+                    openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
+                    terminal: makeFailedTerminalEvent(
+                      makeProviderFailure({ cause: Cause.squash(cause), class: "provider_error" }),
+                      (yield* Ref.get(latestTurnItemOrdinal)) + 1,
+                    ),
+                    failureItemPersisted: false,
+                    refreshAfterTurn,
+                  }).pipe(
+                    Effect.mapError(
+                      (writeCause) =>
+                        new RunExecutionStartError({
+                          commandId: input.commandId,
+                          runId: input.run.id,
+                          cause: { start: cause, write: writeCause },
+                        }),
+                    ),
+                  );
+                },
+                Effect.ensuring(releaseOwner(owner)),
+              );
+              const nativeStart = Effect.suspend(() =>
+                owner.revoked
+                  ? Fiber.interrupt(providerEventFiber).pipe(Effect.andThen(releaseOwner(owner)))
+                  : startTurn.pipe(Effect.tap(() => launches.accepted(input.attemptId))),
+              ).pipe(
+                // Wait for acceptance so abandoned startup cannot leave a refresher
+                // on the already-detached ingestion fiber.
+                Effect.tap(() =>
+                  Fiber.await(providerEventFiber).pipe(
+                    Effect.raceFirst(
+                      touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever),
+                    ),
+                    Effect.forkDetach,
                   ),
                 ),
-        );
-        const failBeforeNativeStart = Effect.fn("RunExecutionService.failBeforeNativeStart")(
-          function* (cause: Cause.Cause<unknown>) {
-            yield* Fiber.interrupt(providerEventFiber);
-            yield* writeFinalRunEvents({
-              run: input.run,
-              rootNode: input.rootNode,
-              checkpointScope: input.checkpointScope,
-              providerThread: yield* Ref.get(latestProviderThread),
-              attempt: owner.input.attempt,
-              writeIfRunCurrent: { activeAttemptId: input.attempt.id, expectedStatus: "running" },
-              openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
-              terminal: makeFailedTerminalEvent(
-                makeProviderFailure({ cause: Cause.squash(cause), class: "provider_error" }),
-                (yield* Ref.get(latestTurnItemOrdinal)) + 1,
-              ),
-              failureItemPersisted: false,
-              refreshAfterTurn,
-            }).pipe(
-              Effect.mapError(
-                (writeCause) =>
-                  new RunExecutionStartError({
-                    commandId: input.commandId,
-                    runId: input.run.id,
-                    cause: { start: cause, write: writeCause },
-                  }),
-              ),
-            );
-          },
-          Effect.ensuring(releaseOwner(owner)),
-        );
-        const nativeStart = Effect.suspend(() =>
-          owner.revoked
-            ? Fiber.interrupt(providerEventFiber).pipe(Effect.andThen(releaseOwner(owner)))
-            : startTurn,
-        ).pipe(
-          // Wait for acceptance so abandoned startup cannot leave a refresher
-          // on the already-detached ingestion fiber.
-          Effect.tap(() =>
-            Fiber.await(providerEventFiber).pipe(
-              Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
-              Effect.forkDetach,
-            ),
-          ),
-          Effect.catchCause((cause) =>
-            Effect.gen(function* () {
-              if (
-                !(yield* Deferred.isDone(owner.accepted)) &&
-                refusedBeforePrompt(Cause.squash(cause))
-              )
-                return yield* failBeforeNativeStart(cause);
-              // A failed response is not proof that native work never started.
-              return yield* new RunExecutionStartError({
-                commandId: input.commandId,
-                runId: input.run.id,
-                cause,
-              });
-            }),
-          ),
-          Effect.ensuring(
-            Effect.sync(() => {
-              owner.startPending = false;
-            }),
-          ),
-        );
-        let claimed = false;
-        let reused = false;
-        yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            if (input.session.onSessionClosed !== undefined) {
-              owner.unsubscribeClosed = yield* input.session.onSessionClosed(
-                Effect.gen(function* () {
-                  owner.revoked = true;
-                  owner.fiber?.interruptUnsafe();
-                  yield* Deferred.succeed(sessionClosed, undefined);
-                  yield* Fiber.await(providerEventFiber);
-                  yield* releaseOwner(owner);
-                }),
-              );
-            }
-            let fiber: StartOwner["fiber"];
-            while (true) {
-              const claim = yield* restore(
-                threadDispatch.withLock(
-                  input.run.threadId,
+                Effect.catchCause((cause) =>
                   Effect.gen(function* () {
-                    const existing = owners.get(
-                      ownerId({
-                        threadId: input.run.threadId,
-                        runId: input.run.id,
-                        attemptId: input.attemptId,
-                      }),
-                    );
-                    if (existing !== undefined) {
-                      reused = true;
-                      return { fiber: existing.revoked ? undefined : existing.fiber };
-                    }
-                    const blocking = [...owners.values()].find(
-                      (other) => other.revoked && sameNativeStartBinding(other.input, input),
-                    );
-                    if (blocking !== undefined) return { wait: blocking.terminal };
                     if (
-                      owner.revoked ||
-                      owner.releasing ||
-                      (input.shouldStartProviderTurn !== undefined &&
-                        !(yield* input.shouldStartProviderTurn()))
+                      !(yield* Deferred.isDone(owner.accepted)) &&
+                      refusedBeforePrompt(Cause.squash(cause))
                     )
-                      return { fiber: undefined };
-                    return yield* Effect.uninterruptibleMask((restoreStart) =>
-                      Effect.gen(function* () {
-                        owners.set(
-                          ownerId({
-                            threadId: input.run.threadId,
-                            runId: input.run.id,
-                            attemptId: input.attemptId,
-                          }),
-                          owner,
-                        );
-                        claimed = true;
-                        owner.fiber = yield* restoreStart(nativeStart).pipe(Effect.forkIn(scope));
-                        return { fiber: owner.fiber };
-                      }),
-                    );
+                      return yield* failBeforeNativeStart(cause);
+                    // A failed response is not proof that native work never started.
+                    return yield* new RunExecutionStartError({
+                      commandId: input.commandId,
+                      runId: input.run.id,
+                      cause,
+                    });
+                  }),
+                ),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    owner.startPending = false;
                   }),
                 ),
               );
-              if ("wait" in claim) {
-                yield* restore(Deferred.await(claim.wait));
-                continue;
-              }
-              fiber = claim.fiber;
-              break;
-            }
-            if (fiber !== undefined) yield* restore(Fiber.join(fiber));
-          }),
-        ).pipe(
-          Effect.catchCauseIf(
-            (cause) => !claimed && !reused && !Cause.hasInterruptsOnly(cause),
-            failBeforeNativeStart,
-          ),
-          Effect.mapError((cause) =>
-            isRunExecutionStartError(cause)
-              ? cause
-              : new RunExecutionStartError({
-                  commandId: input.commandId,
-                  runId: input.run.id,
-                  cause,
+              yield* Effect.uninterruptibleMask((restore) =>
+                Effect.gen(function* () {
+                  if (input.session.onSessionClosed !== undefined) {
+                    owner.unsubscribeClosed = yield* input.session.onSessionClosed(
+                      Effect.gen(function* () {
+                        owner.revoked = true;
+                        owner.fiber?.interruptUnsafe();
+                        yield* Deferred.succeed(sessionClosed, undefined);
+                        yield* Fiber.await(providerEventFiber);
+                        yield* releaseOwner(owner);
+                      }),
+                    );
+                  }
+                  let fiber: StartOwner["fiber"];
+                  while (true) {
+                    const claim = yield* restore(
+                      threadCommands.withLock(
+                        input.run.threadId,
+                        Effect.gen(function* () {
+                          const existing = owners.get(
+                            ownerId({
+                              threadId: input.run.threadId,
+                              runId: input.run.id,
+                              attemptId: input.attemptId,
+                            }),
+                          );
+                          if (existing !== undefined) {
+                            reused = true;
+                            return { fiber: existing.revoked ? undefined : existing.fiber };
+                          }
+                          const blocking = [...owners.values()].find(
+                            (other) => other.revoked && sameNativeStartBinding(other.input, input),
+                          );
+                          if (blocking !== undefined) return { wait: blocking.terminal };
+                          if (
+                            owner.revoked ||
+                            owner.releasing ||
+                            (input.shouldStartProviderTurn !== undefined &&
+                              !(yield* input.shouldStartProviderTurn()))
+                          )
+                            return { fiber: undefined };
+                          return yield* Effect.uninterruptibleMask((restoreStart) =>
+                            Effect.gen(function* () {
+                              owners.set(
+                                ownerId({
+                                  threadId: input.run.threadId,
+                                  runId: input.run.id,
+                                  attemptId: input.attemptId,
+                                }),
+                                owner,
+                              );
+                              claimed = true;
+                              owner.fiber = yield* restoreStart(nativeStart).pipe(
+                                Effect.forkIn(scope),
+                              );
+                              return { fiber: owner.fiber };
+                            }),
+                          );
+                        }),
+                      ),
+                    );
+                    if ("wait" in claim) {
+                      yield* restore(Deferred.await(claim.wait));
+                      continue;
+                    }
+                    fiber = claim.fiber;
+                    break;
+                  }
+                  if (reused) yield* stopUnclaimed;
+                  if (fiber !== undefined) yield* restore(Fiber.join(fiber));
                 }),
-          ),
-          Effect.ensuring(Effect.suspend(() => (claimed ? Effect.void : stopUnclaimed))),
+              ).pipe(
+                Effect.catchCauseIf(
+                  (cause) => !claimed && !reused && !Cause.hasInterruptsOnly(cause),
+                  failBeforeNativeStart,
+                ),
+                Effect.mapError((cause) =>
+                  isRunExecutionStartError(cause)
+                    ? cause
+                    : new RunExecutionStartError({
+                        commandId: input.commandId,
+                        runId: input.run.id,
+                        cause,
+                      }),
+                ),
+              );
+            }),
+          () => Effect.suspend(() => (claimed ? Effect.void : stopUnclaimed)),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

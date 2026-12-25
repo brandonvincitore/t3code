@@ -1,18 +1,7 @@
 import { assert, it, vi } from "@effect/vitest";
-import {
-  CommandId,
-  ContextHandoffId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  ThreadId,
-  type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
+import { CommandId, ContextHandoffId, EventId, MessageId, ProjectId, ProviderThreadId, ProviderTurnId, RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -30,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -41,7 +30,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
@@ -80,7 +69,7 @@ it.effect.each([
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
       const cwd = yield* checkpointWorkspace(`start-stop-${scenario}`);
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
       const entered = yield* Deferred.make<void>();
       const accept = yield* Deferred.make<void>();
       const nativeAccepted = yield* Deferred.make<void>();
@@ -95,7 +84,7 @@ it.effect.each([
       const handoffHeld = yield* Deferred.make<void>();
       const releaseHandoff = yield* Deferred.make<void>();
       const wrapperSettled =
-        yield* Deferred.make<Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>>();
+        yield* Deferred.make<Exit.Exit<void, ProviderAdapter.ProviderAdapterError>>();
       const releaseIngestFailure = yield* Deferred.make<void>();
       const firstInterruptFailure = yield* Deferred.make<void>();
       const releaseFirstInterrupt = yield* Deferred.make<void>();
@@ -149,10 +138,10 @@ it.effect.each([
         scenario !== "superseded-native";
       const identityDelayed =
         scenario === "identity-timeout" || scenario === "identity-timeout-force" || shared;
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: (input) =>
           Effect.gen(function* () {
@@ -173,7 +162,7 @@ it.effect.each([
                 ),
               );
             const now = yield* DateTime.now;
-            const startTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"] = (
+            const startTurn: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"] = (
               turn,
             ) =>
               Effect.gen(function* () {
@@ -328,7 +317,7 @@ it.effect.each([
                 status: "ready",
                 cwd,
                 model: "synthetic",
-                capabilities: CodexProviderCapabilitiesV2,
+                capabilities: CodexProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
