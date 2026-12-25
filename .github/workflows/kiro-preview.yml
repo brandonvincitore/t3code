@@ -52,7 +52,7 @@ jobs:
 
       - name: Replay the Kiro protocol fixtures
         working-directory: apps/server
-        run: vp test run src/orchestration-v2/testkit/KiroReplayFixtures.integration.test.ts --maxWorkers=1
+        run: vp test run replays/Kiro.replay.test.ts --maxWorkers=1
 
       - name: Build the bundled web client and server
         run: vp run --filter t3 --concurrency-limit 1 build

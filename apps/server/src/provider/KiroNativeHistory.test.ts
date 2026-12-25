@@ -4,9 +4,12 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCryptoService from "@effect/platform-node/NodeCrypto";
 import * as ZipArchive from "../zipArchive.ts";
 import { makeExportPeer } from "./KiroExportHistory.testkit.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture intercepts native lease I/O and reads inode timestamps.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous path checks run inside the native filesystem interceptors.
 import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture computes the workspace bucket in Kiro's native file format.
 import * as NodeCrypto from "node:crypto";
 import { assert, expect, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
