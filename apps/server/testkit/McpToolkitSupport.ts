@@ -1,3 +1,8 @@
+import * as AgentSessionScanner from "../src/project/AgentSessionScanner.ts";
+import * as AgentSessionImporter from "../src/project/AgentSessionImporter.ts";
+import * as ProviderSessionRuntime from "../src/persistence/ProviderSessionRuntime.ts";
+import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import * as ProjectionMaintenance from "../src/orchestration-v2/ProjectionMaintenance.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
@@ -160,9 +165,19 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  * environment's own SQLite database, settings, secrets, orchestration, and peer-link layers.
  * Tests that customize a service can provide their override before providing this layer.
  */
-export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
-  Layer.provideMerge(layerLaunch),
-);
+export const layerMcpToolkitSupport = Layer.merge(
+  ScheduledTaskService.layer,
+  AgentSessionImporter.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        AgentSessionScanner.layer.pipe(Layer.provide(ProviderSessionRuntime.layer)),
+        ProviderSessionRuntime.layer,
+        ThreadCommandExecutor.layer,
+        ProjectionMaintenance.layer,
+      ),
+    ),
+  ),
+).pipe(Layer.provideMerge(layerLaunch));
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   environmentId: EnvironmentId.make("env-local"),

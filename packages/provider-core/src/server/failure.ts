@@ -49,7 +49,7 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
   }
 }
 
-export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
+const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
 
 // These Claude refusals happen before the process reads the prompt.

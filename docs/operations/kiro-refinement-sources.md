@@ -545,7 +545,7 @@ mixed-version, and physical-device behavior remain runtime qualifications.
 
 ### December 25 manual upstream refresh
 
-The integration cutoff is upstream
+The first integration pass used upstream
 [`8582625e74f3bee030d3cbfea3b340fc3851cd8c`](https://github.com/pingdotgg/t3code/commit/8582625e74f3bee030d3cbfea3b340fc3851cd8c),
 committed December 25, 2026 at 19:31:09 UTC. The starting fork heads were
 [`4b9389b5a9fb7da2f03feec0ab9a3f94a20efbe2`](https://github.com/brandonvincitore/t3code/commit/4b9389b5a9fb7da2f03feec0ab9a3f94a20efbe2)
@@ -554,6 +554,14 @@ on main (November 22 at 22:44:39 UTC) and
 on refinement (December 14 at 05:46:46 UTC). All times use the Git committer date.
 The source pins, authors and fork integration commits above remain historical
 attribution.
+
+Before publication, four additional upstream commits advanced the frozen cutoff to
+[`82aa4856950efb6a2d4c57dc79a77bda6cda1e8a`](https://github.com/pingdotgg/t3code/commit/82aa4856950efb6a2d4c57dc79a77bda6cda1e8a),
+committed December 25 at 20:09:07 UTC. This adds Copilot sign-out guidance, Android
+Nitro PDF startup, project-worktree handling after moving the data directory, and
+notebook output visibility. The fork main merge also repairs the buffered-wake
+lookup index when a user opens a database already at the numbered migration head.
+
 
 | Fork behavior | Upstream implementation at the cutoff | Integration |
 | --- | --- | --- |

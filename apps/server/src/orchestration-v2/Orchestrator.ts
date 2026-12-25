@@ -16851,7 +16851,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection: { ...projection, nodes },
         stoppedProviderThreadId: providerThread.id,
         throughRunOrdinal: run.ordinal,
-        keepDelegatedTasks: command.keepDelegatedTasks === true,
+        keepDelegatedTasks: false,
         now,
       });
       return undefined;
@@ -17061,7 +17061,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection: { ...projection, nodes },
         stoppedProviderThreadId: providerThread.id,
         throughRunOrdinal: run.ordinal,
-        keepDelegatedTasks: command.keepDelegatedTasks === true,
+        keepDelegatedTasks: false,
         now,
       });
       return {

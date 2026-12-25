@@ -3531,6 +3531,16 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
+      const requireCurrentStart = Effect.fn("ProviderTurnStartService.requireCurrentStart")(
+        function* () {
+          if (!(yield* isCurrentAttemptInStatus("running"))) {
+            return yield* new ProviderAdapter.ProviderAdapterTurnPreparationError({
+              driver: session.driver,
+              cause: "Run attempt is no longer current before native start.",
+            });
+          }
+        },
+      );
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -3569,7 +3579,6 @@ export const layer: Layer.Layer<
                 ),
             }),
           );
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
@@ -3673,14 +3682,8 @@ export const layer: Layer.Layer<
                   ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
                 }),
           );
-          yield* Effect.gen(function* () {
-            if (!(yield* isCurrentAttemptInStatus("running")))
-              return yield* new ProviderAdapter.ProviderAdapterTurnPreparationError({
-                driver: session.driver,
-                cause: "Run attempt is no longer current before native start.",
-              });
-            yield* operation;
-          }).pipe(
+          yield* requireCurrentStart().pipe(
+            Effect.andThen(operation),
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)

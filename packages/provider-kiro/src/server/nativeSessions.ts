@@ -1,6 +1,10 @@
-import { AcpRegistryListSessionsResult, AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
+import {
+  AcpRegistryListSessionsResult,
+  AcpRegistryOperationError,
+} from "@t3tools/contracts/acpRegistry";
 import type { KiroSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -13,15 +17,20 @@ const decodeSource = Schema.decodeUnknownOption(
   }),
 );
 
-function isLocalSession(
+// The enclosing list or delete operation traces these per-session checks.
+const isLocalSession = Effect.fnUntraced(function* (
   session: Acp.ListSessionsResponse["sessions"][number],
-  cwd: string,
+  workspaceRoot: string,
   path: Path.Path,
+  fs: FileSystem.FileSystem,
 ) {
   const source = Option.getOrUndefined(decodeSource(session._meta))?.kiro.source;
   if (source !== undefined && source !== "local") return false;
-  return path.isAbsolute(session.cwd) && path.resolve(session.cwd) === path.resolve(cwd);
-}
+  if (!path.isAbsolute(session.cwd) || session.cwd.length > 4_096) return false;
+  if (session.cwd === workspaceRoot) return true;
+  const sessionRoot = yield* fs.realPath(session.cwd).pipe(Effect.option);
+  return Option.contains(sessionRoot, workspaceRoot);
+});
 
 export function kiroSessionCapabilities(initialized: Acp.InitializeResponse) {
   const capabilities = initialized.agentCapabilities;
@@ -51,15 +60,17 @@ const managementFailure = (operation: "list" | "delete", cause: unknown) =>
 export const listKiroSessions = Effect.fn("KiroSessions.list")(
   function* (input: ManagementInput & { readonly cursor?: string }) {
     const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
     if (!input.settings.enabled)
       return yield* new AcpRegistryOperationError({
         reason: "agent_not_configured",
         message: "Kiro is disabled in T3 Code settings.",
       });
+    const workspaceRoot = yield* fs.realPath(input.cwd);
     const runtime = yield* makeKiroAcpRuntime({
       settings: input.settings,
       environment: input.environment,
-      cwd: input.cwd,
+      cwd: workspaceRoot,
       authenticateOnAuthRequired: false,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "t3-code-session-browser", version: "0.0.0" },
@@ -72,31 +83,32 @@ export const listKiroSessions = Effect.fn("KiroSessions.list")(
         message: "Kiro does not advertise session listing.",
       });
     const listed = yield* runtime.listSessions(input.cursor);
+    const sessions = yield* Effect.filter(listed.sessions, (session) =>
+      isLocalSession(session, workspaceRoot, path, fs),
+    );
     return AcpRegistryListSessionsResult.make({
-      sessions: listed.sessions
-        .filter((session) => isLocalSession(session, input.cwd, path))
-        .slice(0, 256)
-        .flatMap((session) => {
-          if (
-            !session.sessionId ||
-            session.sessionId !== session.sessionId.trim() ||
-            session.sessionId.length > 1_024 ||
-            session.cwd.length > 4_096
-          )
-            return [];
-          return [
-            {
-              sessionId: session.sessionId,
-              cwd: session.cwd,
-              additionalDirectories: (session.additionalDirectories ?? [])
-                .filter((directory) => directory.trim().length > 0 && directory.length <= 4_096)
-                .slice(0, 32),
-              title: session.title?.trim().slice(0, 1_024) || null,
-              updatedAt: session.updatedAt?.trim().slice(0, 128) || null,
-              importedThreadId: null,
-            },
-          ];
-        }),
+      sessions: sessions.slice(0, 256).flatMap((session) => {
+        if (
+          !session.sessionId ||
+          session.sessionId !== session.sessionId.trim() ||
+          session.sessionId.length > 1_024
+        )
+          return [];
+        return [
+          {
+            sessionId: session.sessionId,
+            // The session is already verified against the physical workspace. The registry
+            // scopes this result to the configured project path, which may be an alias.
+            cwd: path.isAbsolute(input.cwd) ? input.cwd : workspaceRoot,
+            additionalDirectories: (session.additionalDirectories ?? [])
+              .filter((directory) => directory.trim().length > 0 && directory.length <= 4_096)
+              .slice(0, 32),
+            title: session.title?.trim().slice(0, 1_024) || null,
+            updatedAt: session.updatedAt?.trim().slice(0, 128) || null,
+            importedThreadId: null,
+          },
+        ];
+      }),
       nextCursor: listed.nextCursor?.trim().slice(0, 2_048) || null,
       canLoad: capabilities.canLoad,
       canResume: capabilities.canResume,
@@ -119,15 +131,17 @@ export const listKiroSessions = Effect.fn("KiroSessions.list")(
 export const deleteKiroSession = Effect.fn("KiroSessions.delete")(
   function* (input: ManagementInput & { readonly sessionId: string }) {
     const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
     if (!input.settings.enabled)
       return yield* new AcpRegistryOperationError({
         reason: "agent_not_configured",
         message: "Kiro is disabled in T3 Code settings.",
       });
+    const workspaceRoot = yield* fs.realPath(input.cwd);
     const runtime = yield* makeKiroAcpRuntime({
       settings: input.settings,
       environment: input.environment,
-      cwd: input.cwd,
+      cwd: workspaceRoot,
       authenticateOnAuthRequired: false,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "t3-code-session-browser", version: "0.0.0" },
@@ -142,12 +156,12 @@ export const deleteKiroSession = Effect.fn("KiroSessions.delete")(
     const seen = new Set<string>();
     for (let page = 0; page < 32; page += 1) {
       const listed = yield* runtime.listSessions(cursor);
-      if (
-        listed.sessions.some(
-          (session) =>
-            session.sessionId === input.sessionId && isLocalSession(session, input.cwd, path),
-        )
-      ) {
+      const target = yield* Effect.findFirst(listed.sessions, (session) =>
+        session.sessionId === input.sessionId
+          ? isLocalSession(session, workspaceRoot, path, fs)
+          : Effect.succeed(false),
+      );
+      if (Option.isSome(target)) {
         yield* runtime.deleteSession(input.sessionId);
         return;
       }

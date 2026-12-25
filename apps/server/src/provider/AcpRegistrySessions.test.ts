@@ -410,7 +410,7 @@ const page: AcpRegistryListSessionsResult = {
   canDelete: true,
 };
 
-const setup = Effect.fn("test.AcpRegistrySessions.setup")(function* () {
+const setup = Effect.fn("test.AcpRegistrySessions.setup")(function* (sessionDriver = driver) {
   const sql = yield* SqlClient.SqlClient;
   const calls = { launches: 0, imports: 0, deletions: 0, cursors: [] as Array<string | undefined> };
   const pages = new Map<string | undefined, AcpRegistryListSessionsResult>([[undefined, page]]);
@@ -420,7 +420,7 @@ const setup = Effect.fn("test.AcpRegistrySessions.setup")(function* () {
   } as ServerProvider;
   const instance = {
     instanceId,
-    driverKind: driver,
+    driverKind: sessionDriver,
     snapshot: { getSnapshot: Effect.succeed(snapshot) },
     acpSessionManagement: {
       listSessions: ({ cursor }: { readonly cwd: string; readonly cursor?: string }) =>
@@ -510,7 +510,7 @@ const setup = Effect.fn("test.AcpRegistrySessions.setup")(function* () {
     yield* sql`
       INSERT INTO orchestration_v2_projection_provider_threads
         (provider_thread_id, thread_id, owner_node_id, provider, driver, provider_instance_id, provider_session_id, status, updated_at, payload_json)
-      VALUES (${`provider:${ownerId}`}, ${ownerId}, NULL, ${providerInstanceId}, ${driver}, ${providerInstanceId}, NULL, 'idle', '2026-11-09T00:00:00.000Z',
+      VALUES (${`provider:${ownerId}`}, ${ownerId}, NULL, ${providerInstanceId}, ${sessionDriver}, ${providerInstanceId}, NULL, 'idle', '2026-11-09T00:00:00.000Z',
         ${JSON.stringify({ nativeThreadRef: { nativeId: target.sessionId } })})
     `;
   });
@@ -591,40 +591,47 @@ describe("ACP native session ownership", () => {
       }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("validates paged project membership before repairing or creating a thread", () =>
-    Effect.gen(function* () {
-      const h = yield* setup();
-      const imported = AcpRegistrySessions.importedThreadId({
-        driver,
-        instanceId,
-        sessionId: target.sessionId,
-      });
-      h.shells.set(imported, {
-        id: imported,
-        projectId,
-        historyOrigin: "native",
-        latestRunId: null,
-        deletedAt: null,
-      } as OrchestrationV2ThreadShell);
-      h.pages.set(undefined, { ...page, sessions: [], nextCursor: "second" });
-      h.pages.set("second", { ...page, sessions: [{ ...nativeSession, cwd: "/workspace/other" }] });
-      const denied = yield* h.service.importSession(target).pipe(Effect.flip);
-      assert.equal(denied.reason, "session_import_failed");
-      assert.equal(h.calls.imports, 0);
-      assert.equal(h.calls.launches, 0);
-      h.pages.set("second", page);
-      assert.deepEqual(yield* h.service.importSession(target), {
-        threadId: imported,
-        imported: true,
-      });
-      assert.equal(h.calls.imports, 1);
-      h.pages.set(undefined, { ...page, sessions: [], nextCursor: "loop" });
-      h.pages.set("loop", { ...page, sessions: [], nextCursor: "loop" });
-      assert.equal(
-        (yield* h.service.importSession(target).pipe(Effect.flip)).reason,
-        "session_import_failed",
-      );
-      assert.equal(h.calls.imports, 1);
-    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+  it.effect.each([driver, acpDriver])(
+    "validates paged project membership before importing or deleting a %s session",
+    (sessionDriver) =>
+      Effect.gen(function* () {
+        const h = yield* setup(sessionDriver);
+        const imported = AcpRegistrySessions.importedThreadId({
+          driver: sessionDriver,
+          instanceId,
+          sessionId: target.sessionId,
+        });
+        h.pages.set(undefined, { ...page, sessions: [], nextCursor: "second" });
+        h.pages.set("second", {
+          ...page,
+          sessions: [{ ...nativeSession, cwd: "/workspace/other" }],
+        });
+        const deletion = yield* h.service.deleteSession(target).pipe(Effect.result);
+        h.shells.set(imported, {
+          id: imported,
+          projectId,
+          historyOrigin: "native",
+          latestRunId: null,
+          deletedAt: null,
+        } as OrchestrationV2ThreadShell);
+        const repair = yield* h.service.importSession(target).pipe(Effect.result);
+        assert.deepEqual([deletion._tag, repair._tag], ["Failure", "Failure"]);
+        assert.equal(h.calls.deletions, 0);
+        assert.equal(h.calls.imports, 0);
+        assert.equal(h.calls.launches, 0);
+        h.pages.set("second", page);
+        assert.deepEqual(yield* h.service.importSession(target), {
+          threadId: imported,
+          imported: true,
+        });
+        assert.equal(h.calls.imports, 1);
+        h.pages.set(undefined, { ...page, sessions: [], nextCursor: "loop" });
+        h.pages.set("loop", { ...page, sessions: [], nextCursor: "loop" });
+        assert.equal(
+          (yield* h.service.importSession(target).pipe(Effect.flip)).reason,
+          "session_import_failed",
+        );
+        assert.equal(h.calls.imports, 1);
+      }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

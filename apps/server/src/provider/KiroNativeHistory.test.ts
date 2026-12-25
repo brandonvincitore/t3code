@@ -17,6 +17,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+const supportsRawCapture = HostProcess.Platform.defaultValue() === "linux";
+const rawCaptureOptions = { skip: !supportsRawCapture };
+const leaseWriteState = (file: string) =>
+  Effect.promise(async () => {
+    const { ino, mtimeNs, ctimeNs } = await NodeFS.promises.stat(file, { bigint: true });
+    const bytes = await NodeFS.promises.readFile(file);
+    return { ino, mtimeNs, ctimeNs, bytes };
+  });
+
 const timestamp = "2026-11-13T00:00:00.000Z";
 const row = (id: string, payload: Record<string, unknown>) => ({ id, timestamp, payload });
 const complete = [
@@ -28,7 +37,8 @@ const complete = [
 ];
 const fixture = Effect.fn("test.KiroHistory.fixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kiro-history-" });
+  const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kiro-history-" });
+  const root = yield* fs.realPath(temp);
   const cwd = `${root}/workspace`;
   const home = `${root}/home`;
   const native = `${home}/.kiro`;
@@ -129,6 +139,7 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
     ),
+  rawCaptureOptions,
 );
 
 it.effect.each([
@@ -139,150 +150,164 @@ it.effect.each([
   "unknown operation",
   "unknown framing",
   "controls",
-] as const)("classifies native metadata without silent receipt coverage: %s", (kind) =>
-  Effect.gen(function* () {
-    const h = yield* fixture();
-    const rows = complete.map((row) => ({ ...row, payload: { ...row.payload } }));
-    rows[0]!.payload._meta = {
-      kiro:
-        kind === "synthetic"
-          ? { syntheticUserMessageReason: "agent-initiated-prompt" }
-          : { peerPromptGeneration: false, userMessageTag: "tag" },
-    };
-    rows[2]!.payload._meta = { kiro: {} };
-    rows[3]!.payload._meta = { kiro: {} };
-    if (kind === "unknown user") rows[0]!.payload._meta = { kiro: { unknownFraming: "private" } };
-    if (kind === "unknown assistant")
-      rows[3]!.payload._meta = { kiro: { unknownFraming: "private" } };
-    if (kind === "unknown operation") delete rows[3]!.payload.operationType;
-    if (kind === "unknown framing")
-      rows[0]!.payload._meta = { kiro: { steeringConsumedIds: ["private"] } };
-    if (kind === "controls")
-      rows.splice(
-        4,
-        0,
-        row("pending", {
-          type: "pending_interaction",
-          interactionType: "tool_approval",
-          toolCallId: "tool",
-          question: "private approval",
-          options: [],
-          executionId: "execution",
-        }),
-        row("resolved", {
-          type: "interaction_resolved",
-          toolCallId: "tool",
-          outcome: "approved",
-          executionId: "execution",
-        }),
-        row("memory", {
-          type: "session_metadata",
-          key: "memoryExposureMessage",
-          value: "private memory",
-          executionId: "execution",
-        }),
-      );
-    yield* h.write(rows);
-    if (kind.startsWith("unknown")) {
-      assert.equal((yield* h.capture.pipe(Effect.flip)).status, "unsupported");
-    } else {
-      const captured = yield* h.capture;
-      assert.deepEqual(
-        captured.rows.filter((row) => row.text !== undefined).map((row) => row.text),
-        kind === "synthetic" ? [] : ["CLI request", "A thought", "CLI response"],
-      );
-      assert.isFalse(JSON.stringify(captured).includes("private"));
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer))),
+] as const)(
+  "classifies native metadata without silent receipt coverage: %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const h = yield* fixture();
+      const rows = complete.map((row) => ({ ...row, payload: { ...row.payload } }));
+      rows[0]!.payload._meta = {
+        kiro:
+          kind === "synthetic"
+            ? { syntheticUserMessageReason: "agent-initiated-prompt" }
+            : { peerPromptGeneration: false, userMessageTag: "tag" },
+      };
+      rows[2]!.payload._meta = { kiro: {} };
+      rows[3]!.payload._meta = { kiro: {} };
+      if (kind === "unknown user") rows[0]!.payload._meta = { kiro: { unknownFraming: "private" } };
+      if (kind === "unknown assistant")
+        rows[3]!.payload._meta = { kiro: { unknownFraming: "private" } };
+      if (kind === "unknown operation") delete rows[3]!.payload.operationType;
+      if (kind === "unknown framing")
+        rows[0]!.payload._meta = { kiro: { steeringConsumedIds: ["private"] } };
+      if (kind === "controls")
+        rows.splice(
+          4,
+          0,
+          row("pending", {
+            type: "pending_interaction",
+            interactionType: "tool_approval",
+            toolCallId: "tool",
+            question: "private approval",
+            options: [],
+            executionId: "execution",
+          }),
+          row("resolved", {
+            type: "interaction_resolved",
+            toolCallId: "tool",
+            outcome: "approved",
+            executionId: "execution",
+          }),
+          row("memory", {
+            type: "session_metadata",
+            key: "memoryExposureMessage",
+            value: "private memory",
+            executionId: "execution",
+          }),
+        );
+      yield* h.write(rows);
+      if (kind.startsWith("unknown")) {
+        assert.equal((yield* h.capture.pipe(Effect.flip)).status, "unsupported");
+      } else {
+        const captured = yield* h.capture;
+        assert.deepEqual(
+          captured.rows.filter((row) => row.text !== undefined).map((row) => row.text),
+          kind === "synthetic" ? [] : ["CLI request", "A thought", "CLI response"],
+        );
+        assert.isFalse(JSON.stringify(captured).includes("private"));
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
+    ),
+  rawCaptureOptions,
 );
 
-it.effect("rejects ancestor ABA substitution during an awaited leaf resolution", () =>
-  Effect.gen(function* () {
-    const h = yield* fixture();
-    const bucket = NodePath.dirname(h.directory);
-    const parked = bucket + "-parked";
-    const outside = `${h.root}/OUTSIDE`;
-    const outsideSession = `${outside}/${h.nativeId}`;
-    yield* h.fs.makeDirectory(outsideSession, { recursive: true });
-    yield* h.fs.writeFileString(`${outsideSession}/session.json`, JSON.stringify(h.metadata));
-    yield* h.fs.writeFileString(
-      `${outsideSession}/messages.jsonl`,
-      complete
-        .map((r) =>
-          JSON.stringify({
-            ...r,
-            payload: {
-              ...r.payload,
-              ...(r.payload.type === "user" ? { content: "OUTSIDE MARKER" } : {}),
-            },
-          }),
-        )
-        .join("\n") + "\n",
-    );
-    const lstat = NodeFS.promises.lstat;
-    const realpath = NodeFS.promises.realpath;
-    const open = NodeFS.promises.open;
-    let swapped = false;
-    let substitutions = 0;
-    const swap = async () => {
-      if (swapped) return;
-      await NodeFS.promises.rename(bucket, parked);
-      await NodeFS.promises.symlink(outside, bucket);
-      swapped = true;
-      substitutions++;
-    };
-    const restore = async () => {
-      if (!swapped) return;
-      await NodeFS.promises.unlink(bucket);
-      await NodeFS.promises.rename(parked, bucket);
-      swapped = false;
-    };
-    using _lstat = vi.spyOn(NodeFS.promises, "lstat").mockImplementation(async (...args) => {
-      if (
-        String(args[0]) === `${h.directory}/session.json` ||
-        String(args[0]) === `${h.directory}/messages.jsonl`
-      )
-        await swap();
-      if (
-        String(args[0]).startsWith("/proc/self/fd/") &&
-        String(args[0]).endsWith("/" + NodePath.basename(bucket))
-      )
-        await restore();
-      return lstat(...args);
-    });
-    using _realpath = vi.spyOn(NodeFS.promises, "realpath").mockImplementation(async (...args) => {
-      if (String(args[0]).startsWith(h.directory)) await restore();
-      return realpath(...args);
-    });
-    using _open = vi.spyOn(NodeFS.promises, "open").mockImplementation(async (...args) => {
-      if (
-        String(args[0]).startsWith("/proc/self/fd/") &&
-        (String(args[0]).endsWith("/session.json") || String(args[0]).endsWith("/messages.jsonl"))
-      )
-        await swap();
-      return open(...args);
-    });
-    NodeModule.syncBuiltinESMExports();
-    const result = yield* h.capture.pipe(
-      Effect.result,
-      Effect.ensuring(Effect.promise(restore)),
-      Effect.ensuring(
-        Effect.sync(() => {
-          _open.mockRestore();
-          _realpath.mockRestore();
-          _lstat.mockRestore();
-          NodeModule.syncBuiltinESMExports();
-        }),
-      ),
-    );
-    assert.isAbove(substitutions, 0);
-    assert.isFalse(JSON.stringify(result).includes("OUTSIDE MARKER"));
-    if (result._tag === "Success")
-      assert.deepEqual(
-        result.success.rows.filter((row) => row.text !== undefined).map((row) => row.text),
-        ["CLI request", "A thought", "CLI response"],
+it.effect(
+  "rejects ancestor ABA substitution during an awaited leaf resolution",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* fixture();
+      const bucket = NodePath.dirname(h.directory);
+      const parked = bucket + "-parked";
+      const outside = `${h.root}/OUTSIDE`;
+      const outsideSession = `${outside}/${h.nativeId}`;
+      yield* h.fs.makeDirectory(outsideSession, { recursive: true });
+      yield* h.fs.writeFileString(`${outsideSession}/session.json`, JSON.stringify(h.metadata));
+      yield* h.fs.writeFileString(
+        `${outsideSession}/messages.jsonl`,
+        complete
+          .map((r) =>
+            JSON.stringify({
+              ...r,
+              payload: {
+                ...r.payload,
+                ...(r.payload.type === "user" ? { content: "OUTSIDE MARKER" } : {}),
+              },
+            }),
+          )
+          .join("\n") + "\n",
       );
-  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer))),
+      const lstat = NodeFS.promises.lstat;
+      const realpath = NodeFS.promises.realpath;
+      const open = NodeFS.promises.open;
+      let swapped = false;
+      let substitutions = 0;
+      const swap = async () => {
+        if (swapped) return;
+        await NodeFS.promises.rename(bucket, parked);
+        await NodeFS.promises.symlink(outside, bucket);
+        swapped = true;
+        substitutions++;
+      };
+      const restore = async () => {
+        if (!swapped) return;
+        await NodeFS.promises.unlink(bucket);
+        await NodeFS.promises.rename(parked, bucket);
+        swapped = false;
+      };
+      using _lstat = vi.spyOn(NodeFS.promises, "lstat").mockImplementation(async (...args) => {
+        if (
+          String(args[0]) === `${h.directory}/session.json` ||
+          String(args[0]) === `${h.directory}/messages.jsonl`
+        )
+          await swap();
+        if (
+          String(args[0]).startsWith("/proc/self/fd/") &&
+          String(args[0]).endsWith("/" + NodePath.basename(bucket))
+        )
+          await restore();
+        return lstat(...args);
+      });
+      using _realpath = vi
+        .spyOn(NodeFS.promises, "realpath")
+        .mockImplementation(async (...args) => {
+          if (String(args[0]).startsWith(h.directory)) await restore();
+          return realpath(...args);
+        });
+      using _open = vi.spyOn(NodeFS.promises, "open").mockImplementation(async (...args) => {
+        if (
+          String(args[0]).startsWith("/proc/self/fd/") &&
+          (String(args[0]).endsWith("/session.json") || String(args[0]).endsWith("/messages.jsonl"))
+        )
+          await swap();
+        return open(...args);
+      });
+      NodeModule.syncBuiltinESMExports();
+      const result = yield* h.capture.pipe(
+        Effect.result,
+        Effect.ensuring(Effect.promise(restore)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            _open.mockRestore();
+            _realpath.mockRestore();
+            _lstat.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
+        ),
+      );
+      assert.isAbove(substitutions, 0);
+      assert.isFalse(JSON.stringify(result).includes("OUTSIDE MARKER"));
+      if (result._tag === "Success")
+        assert.deepEqual(
+          result.success.rows.filter((row) => row.text !== undefined).map((row) => row.text),
+          ["CLI request", "A thought", "CLI response"],
+        );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
+    ),
+  rawCaptureOptions,
 );
 
 it.effect(
@@ -302,6 +327,7 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
     ),
+  rawCaptureOptions,
 );
 
 it.effect.each(["darwin", "win32"] as const)(
@@ -348,16 +374,16 @@ it.effect.each(["live", "stale", "unknown", "lock", "symlink"] as const)(
         );
       if (kind === "stale")
         yield* h.fs.utimes(lease, Date.parse(timestamp) / 1000, Date.parse(timestamp) / 1000);
-      const before = yield* h.fs.stat(lease);
-      const contents = yield* h.fs.readFileString(lease);
-      const failure = yield* h.capture.pipe(Effect.flip);
-      assert.equal(failure.status, kind === "symlink" ? "unsafe" : "busy");
-      assert.equal(yield* h.fs.readFileString(lease), contents);
-      assert.deepEqual(yield* h.fs.stat(lease), before);
+      const before = yield* leaseWriteState(lease);
+      if (supportsRawCapture) {
+        const failure = yield* h.capture.pipe(Effect.flip);
+        assert.equal(failure.status, kind === "symlink" ? "unsafe" : "busy");
+      }
       assert.equal(
         (yield* h.reader.admit({ cwd: h.cwd, nativeId: h.nativeId }).pipe(Effect.flip)).reason,
         kind === "symlink" || kind === "unknown" ? "invalid_source" : "lease_present",
       );
+      assert.deepEqual(yield* leaseWriteState(lease), before);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
@@ -406,7 +432,7 @@ it.effect(
           .pipe(Effect.flip)).status,
         "busy",
       );
-      assert.equal((yield* h.capture.pipe(Effect.flip)).status, "busy");
+      if (supportsRawCapture) assert.equal((yield* h.capture.pipe(Effect.flip)).status, "busy");
       yield* h.fs.remove(`${lease}.lock`);
       const beforeRecovery = yield* h.fs.readFileString(lease);
       for (const operation of ["activate", "fork-source"] as const) {
@@ -531,7 +557,7 @@ it.effect(
           .pipe(Effect.flip)).status,
         "busy",
       );
-      assert.isAbove((yield* h.capture).rows.length, 0);
+      if (supportsRawCapture) assert.isAbove((yield* h.capture).rows.length, 0);
       yield* h.fs.rename(h.native, `${h.native}-previous`);
       yield* h.fs.makeDirectory(h.leases, { recursive: true });
       yield* h.fs.writeFileString(lease, beforeRecovery);
@@ -552,7 +578,7 @@ it.effect(
       yield* h.fs.remove(h.native, { recursive: true });
       yield* h.fs.rename(`${h.native}-previous`, h.native);
       yield* h.fs.writeFileString(lease, beforeRecovery);
-      assert.equal((yield* h.capture.pipe(Effect.flip)).status, "busy");
+      if (supportsRawCapture) assert.equal((yield* h.capture.pipe(Effect.flip)).status, "busy");
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
@@ -574,95 +600,106 @@ it.effect.each([
   "invalid record",
   "file symlink",
   "directory symlink",
-  "traversal",
-] as const)("defers or refuses %s history", (kind) =>
+] as const)(
+  "defers or refuses %s history",
+  (kind) =>
+    Effect.gen(function* () {
+      const h = yield* fixture();
+      switch (kind) {
+        case "partial":
+          yield* h.fs.writeFileString(`${h.directory}/messages.jsonl`, JSON.stringify(complete[0]));
+          break;
+        case "open turn":
+          yield* h.write(complete.slice(0, -1));
+          break;
+        case "invalid line":
+          yield* h.fs.writeFileString(`${h.directory}/messages.jsonl`, "{bad}\n");
+          break;
+        case "duplicate":
+          yield* h.write([...complete, complete[0]!]);
+          break;
+        case "tombstone":
+          yield* h.write([
+            ...complete,
+            row("tombstone", {
+              type: "tombstone",
+              kind: "summarization",
+              effectiveFromMessageId: "row-user",
+            }),
+          ]);
+          break;
+        case "oversized":
+          yield* h.write([
+            row("user", { type: "user", content: "a".repeat(262145) }),
+            complete.at(-1)!,
+          ]);
+          break;
+        case "cwd":
+          yield* h.fs.writeFileString(
+            `${h.directory}/session.json`,
+            JSON.stringify({ ...h.metadata, workspacePaths: [h.root] }),
+          );
+          break;
+        case "parent":
+          yield* h.fs.writeFileString(
+            `${h.directory}/session.json`,
+            JSON.stringify({ ...h.metadata, parentExecutionId: "parent" }),
+          );
+          break;
+        case "version":
+          yield* h.fs.writeFileString(
+            `${h.directory}/session.json`,
+            JSON.stringify({ ...h.metadata, schemaVersion: "unknown" }),
+          );
+          break;
+        case "metadata lag":
+          yield* h.fs.writeFileString(
+            `${h.directory}/session.json`,
+            JSON.stringify({
+              ...h.metadata,
+              createdAt: "2026-11-12T00:00:00.000Z",
+              lastModifiedAt: "2026-11-12T00:00:00.000Z",
+            }),
+          );
+          break;
+        case "invalid record":
+          yield* h.write([...complete, row("invalid", { type: "user", content: 42 })]);
+          break;
+        case "metadata":
+          yield* h.fs.writeFileString(`${h.directory}/session.json`, "{");
+          break;
+        case "file symlink":
+          yield* h.fs.rename(`${h.directory}/messages.jsonl`, `${h.root}/outside`);
+          yield* h.fs.symlink(`${h.root}/outside`, `${h.directory}/messages.jsonl`);
+          break;
+        case "directory symlink":
+          yield* h.fs.rename(h.directory, `${h.root}/outside`);
+          yield* h.fs.symlink(`${h.root}/outside`, h.directory);
+          break;
+      }
+      const failure = yield* h.capture.pipe(Effect.flip);
+      assert.equal(
+        failure.status,
+        kind === "partial" || kind === "open turn" || kind === "metadata lag"
+          ? "busy"
+          : kind === "version"
+            ? "unsupported"
+            : "unsafe",
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),
+    ),
+  rawCaptureOptions,
+);
+
+it.effect("refuses traversal in a native history id", () =>
   Effect.gen(function* () {
     const h = yield* fixture();
-    switch (kind) {
-      case "partial":
-        yield* h.fs.writeFileString(`${h.directory}/messages.jsonl`, JSON.stringify(complete[0]));
-        break;
-      case "open turn":
-        yield* h.write(complete.slice(0, -1));
-        break;
-      case "invalid line":
-        yield* h.fs.writeFileString(`${h.directory}/messages.jsonl`, "{bad}\n");
-        break;
-      case "duplicate":
-        yield* h.write([...complete, complete[0]!]);
-        break;
-      case "tombstone":
-        yield* h.write([
-          ...complete,
-          row("tombstone", {
-            type: "tombstone",
-            kind: "summarization",
-            effectiveFromMessageId: "row-user",
-          }),
-        ]);
-        break;
-      case "oversized":
-        yield* h.write([
-          row("user", { type: "user", content: "a".repeat(262145) }),
-          complete.at(-1)!,
-        ]);
-        break;
-      case "cwd":
-        yield* h.fs.writeFileString(
-          `${h.directory}/session.json`,
-          JSON.stringify({ ...h.metadata, workspacePaths: [h.root] }),
-        );
-        break;
-      case "parent":
-        yield* h.fs.writeFileString(
-          `${h.directory}/session.json`,
-          JSON.stringify({ ...h.metadata, parentExecutionId: "parent" }),
-        );
-        break;
-      case "version":
-        yield* h.fs.writeFileString(
-          `${h.directory}/session.json`,
-          JSON.stringify({ ...h.metadata, schemaVersion: "unknown" }),
-        );
-        break;
-      case "metadata lag":
-        yield* h.fs.writeFileString(
-          `${h.directory}/session.json`,
-          JSON.stringify({
-            ...h.metadata,
-            createdAt: "2026-11-12T00:00:00.000Z",
-            lastModifiedAt: "2026-11-12T00:00:00.000Z",
-          }),
-        );
-        break;
-      case "invalid record":
-        yield* h.write([...complete, row("invalid", { type: "user", content: 42 })]);
-        break;
-      case "metadata":
-        yield* h.fs.writeFileString(`${h.directory}/session.json`, "{");
-        break;
-      case "file symlink":
-        yield* h.fs.rename(`${h.directory}/messages.jsonl`, `${h.root}/outside`);
-        yield* h.fs.symlink(`${h.root}/outside`, `${h.directory}/messages.jsonl`);
-        break;
-      case "directory symlink":
-        yield* h.fs.rename(h.directory, `${h.root}/outside`);
-        yield* h.fs.symlink(`${h.root}/outside`, h.directory);
-        break;
-      case "traversal":
-        break;
-    }
     const failure = yield* h.reader
-      .capture({ cwd: h.cwd, nativeId: kind === "traversal" ? "../escape" : h.nativeId })
+      .capture({ cwd: h.cwd, nativeId: "../escape" })
       .pipe(Effect.flip);
-    assert.equal(
-      failure.status,
-      kind === "partial" || kind === "open turn" || kind === "metadata lag"
-        ? "busy"
-        : kind === "version"
-          ? "unsupported"
-          : "unsafe",
-    );
+    assert.equal(failure.status, "unsafe");
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer))),
 );
 
@@ -749,15 +786,14 @@ it.live.each(["live", "stale", "unknown", "own"] as const)(
         settings: { enabled: true, binaryPath: peer.script },
         decodeArchive: ZipArchive.decodeNativeHistoryArchive,
       }).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
-      const before = yield* peer.fs.stat(file);
+      const before = yield* leaseWriteState(file);
       expect(
         (yield* reader
           .capture({ cwd: peer.source.cwd, nativeId: peer.source.id })
           .pipe(Effect.flip)).reason,
       ).toBe(kind === "unknown" ? "invalid_source" : "lease_present");
       expect(yield* peer.calls).toBe("");
-      expect(yield* peer.fs.readFileString(file)).toBe(contents);
-      expect(yield* peer.fs.stat(file)).toEqual(before);
+      expect(yield* leaseWriteState(file)).toEqual(before);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, NodeCryptoService.layer)),

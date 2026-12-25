@@ -648,6 +648,7 @@ describe("KiroProvider", () => {
         assert.deepEqual(probeEnvironment, {
           ...environment,
           MISE_OFFLINE: "1",
+          KIRO_NO_AUTO_UPDATE: "1",
           KIRO_TRUST_CLASSIFIER_MODE: "off",
         });
       }

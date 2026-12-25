@@ -16,7 +16,9 @@ import { makeKiroPowers } from "./powers.ts";
 const fixture = Effect.fn("KiroPowersTest.fixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kiro-powers-" });
+  const root = yield* fs
+    .makeTempDirectoryScoped({ prefix: "t3-kiro-powers-" })
+    .pipe(Effect.flatMap(fs.realPath));
   const binaryPath = path.join(root, "kiro-cli");
   const stateFile = path.join(root, "state.json");
   const logFile = path.join(root, "operations.jsonl");

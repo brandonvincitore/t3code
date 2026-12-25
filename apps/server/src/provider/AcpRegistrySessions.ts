@@ -267,10 +267,8 @@ const make = Effect.gen(function* () {
         });
     });
     yield* refuseOwned();
-    if (instance.driverKind === "kiro") {
-      yield* requireListed(manager, workspaceRoot, input.sessionId, "session_delete_failed");
-      yield* refuseOwned();
-    }
+    yield* requireListed(manager, workspaceRoot, input.sessionId, "session_delete_failed");
+    yield* refuseOwned();
     yield* manager.deleteSession({ cwd: workspaceRoot, sessionId: input.sessionId });
     return { deleted: true } as const;
   }, coordinator.withSessionMutation);
@@ -290,8 +288,7 @@ const make = Effect.gen(function* () {
         message: "The ACP agent cannot load or resume native sessions.",
       });
     }
-    if (instance.driverKind === "kiro")
-      yield* requireListed(manager, workspaceRoot, input.sessionId, "session_import_failed");
+    yield* requireListed(manager, workspaceRoot, input.sessionId, "session_import_failed");
     const ownership = {
       driver: instance.driverKind,
       instanceId: input.instanceId,

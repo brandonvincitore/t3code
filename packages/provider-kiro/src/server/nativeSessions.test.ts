@@ -15,7 +15,15 @@ import { deleteKiroSession, listKiroSessions } from "./nativeSessions.ts";
 const makeFixture = Effect.fn("KiroSessionTest.fixture")(function* (capabilities = true) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kiro-native-" });
+  const root = yield* fs
+    .makeTempDirectoryScoped({ prefix: "t3-kiro-native-" })
+    .pipe(Effect.flatMap(fs.realPath));
+  const workspace = path.join(root, "workspace");
+  const alias = path.join(root, "workspace-link");
+  const otherWorkspace = path.join(root, "workspace-other");
+  yield* fs.makeDirectory(workspace);
+  yield* fs.makeDirectory(otherWorkspace);
+  yield* fs.symlink(workspace, alias);
   const binaryPath = path.join(root, "kiro-cli");
   const log = path.join(root, "methods.jsonl");
   yield* fs.writeFileString(
@@ -32,7 +40,8 @@ createInterface({ input: process.stdin }).on('line', line => {
   else if (request.method === 'session/list') result = { sessions: [
     { sessionId: 'local', cwd: process.cwd(), title: 'Local', _meta: { kiro: { source: 'local' } } },
     { sessionId: 'remote', cwd: process.cwd(), _meta: { kiro: { source: 'remote' } } },
-    { sessionId: 'other', cwd: '/other/project' }
+    { sessionId: 'other', cwd: process.env.KIRO_TEST_OTHER_WORKSPACE, _meta: { kiro: { source: 'local' } } },
+    { sessionId: 'relative', cwd: '.' }
   ] };
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
 });
@@ -45,8 +54,9 @@ createInterface({ input: process.stdin }).on('line', line => {
       PATH: (yield* HostProcess.Environment).PATH,
       KIRO_HOME: path.join(root, "custom-home"),
       KIRO_TEST_LOG: log,
+      KIRO_TEST_OTHER_WORKSPACE: otherWorkspace,
     },
-    cwd: root,
+    cwd: alias,
   };
   const methods = fs.readFileString(log).pipe(
     Effect.map((text) =>
@@ -60,33 +70,37 @@ createInterface({ input: process.stdin }).on('line', line => {
 });
 
 describe("Kiro native sessions", () => {
-  it.live("lists and deletes only local project sessions without creating sessions", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      const list = yield* listKiroSessions(fixture.input);
-      assert.deepEqual(
-        list.sessions.map((session) => session.sessionId),
-        ["local"],
-      );
-      assert.equal(list.canLoad, true);
-      assert.equal(list.canResume, false);
-      yield* deleteKiroSession({ ...fixture.input, sessionId: "local" });
-      assert.deepEqual(yield* fixture.methods, [
-        "initialize",
-        "session/list",
-        "initialize",
-        "session/list",
-        "session/delete",
-      ]);
-      const rejected = yield* deleteKiroSession({ ...fixture.input, sessionId: "other" }).pipe(
-        Effect.flip,
-      );
-      assert.equal(rejected.reason, "session_delete_failed");
-      assert.equal(
-        (yield* fixture.methods).filter((method: string) => method === "session/delete").length,
-        1,
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  it.live(
+    "lists and deletes only local sessions of a symlinked project without creating sessions",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        const list = yield* listKiroSessions(fixture.input);
+        assert.deepEqual(
+          list.sessions.map((session) => [session.sessionId, session.cwd]),
+          [["local", fixture.input.cwd]],
+        );
+        assert.equal(list.canLoad, true);
+        assert.equal(list.canResume, false);
+        yield* deleteKiroSession({ ...fixture.input, sessionId: "local" });
+        assert.deepEqual(yield* fixture.methods, [
+          "initialize",
+          "session/list",
+          "initialize",
+          "session/list",
+          "session/delete",
+        ]);
+        for (const sessionId of ["other", "remote"]) {
+          const rejected = yield* deleteKiroSession({ ...fixture.input, sessionId }).pipe(
+            Effect.flip,
+          );
+          assert.equal(rejected.reason, "session_delete_failed");
+        }
+        assert.equal(
+          (yield* fixture.methods).filter((method: string) => method === "session/delete").length,
+          1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.live("never sends unadvertised session list or delete methods", () =>

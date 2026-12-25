@@ -45,7 +45,9 @@ describe("Kiro workspace discovery", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kiro-discovery-" });
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-kiro-discovery-" })
+          .pipe(Effect.flatMap(fs.realPath));
         const binaryPath = path.join(root, "kiro-cli");
         const state = path.join(root, "resources.json");
         const log = path.join(root, "requests.jsonl");
