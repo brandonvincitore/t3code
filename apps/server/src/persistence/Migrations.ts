@@ -699,6 +699,23 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   );
 });
 
+// This fork-only index takes no upstream migration ID. Older builds omitted the JSON validity guard.
+const bufferedNotificationIndex = "orchestration_v2_projection_messages_buffered_notification_idx";
+const needsBufferedNotificationIndex = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`
+    SELECT 1 FROM sqlite_schema
+    WHERE type = 'index' AND name = ${bufferedNotificationIndex}
+      AND instr(sql, ${BUFFERED_PROVIDER_NOTIFICATION_CONDITION}) > 0
+  `;
+  return rows.length === 0;
+});
+
+export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
+  const { latest, preview } = yield* checkMigrations();
+  return latest < BUILD_MIGRATION_HEAD || preview || (yield* needsBufferedNotificationIndex);
+});
+
 const run = Migrator.make({});
 
 export interface RunMigrationsOptions {
@@ -751,25 +768,18 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  // This fork-only index owns no migration ID, so upstream migrations may still use the next ID.
-  if (toMigrationInclusive === undefined) {
+  if (toMigrationInclusive === undefined && (yield* needsBufferedNotificationIndex)) {
     const sql = yield* SqlClient.SqlClient;
-    const [index] = yield* sql<{ sql: string }>`
-      SELECT sql FROM sqlite_master
-      WHERE type = 'index' AND name = 'orchestration_v2_projection_messages_buffered_notification_idx'
-    `;
-    if (!index?.sql.includes("json_valid(payload_json)")) {
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_messages_buffered_notification_idx`;
-          yield* sql.unsafe(`
-            CREATE INDEX orchestration_v2_projection_messages_buffered_notification_idx
-            ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
-            WHERE ${BUFFERED_PROVIDER_NOTIFICATION_CONDITION}
-          `);
-        }),
-      );
-    }
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DROP INDEX IF EXISTS ${sql(bufferedNotificationIndex)}`;
+        yield* sql`
+          CREATE INDEX ${sql(bufferedNotificationIndex)}
+          ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
+          WHERE ${sql.literal(BUFFERED_PROVIDER_NOTIFICATION_CONDITION)}
+        `;
+      }),
+    );
   }
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
   yield* migrations.length === 0
