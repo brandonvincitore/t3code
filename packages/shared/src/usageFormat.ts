@@ -135,7 +135,8 @@ export function formatCount(value: number, locale?: string): string {
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
 export function formatTokens(value: number, locale?: string): string {
-  if (Math.abs(Math.round(value)) < 1e3) return numberFormatter("en-US", "integer").format(Math.round(value));
+  if (Math.abs(Math.round(value)) < 1e3)
+    return numberFormatter("en-US", "integer").format(Math.round(value));
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
   while (Math.abs(value) / 1e3 ** (unit + 1) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {

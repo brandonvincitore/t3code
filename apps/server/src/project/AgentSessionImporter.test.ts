@@ -1,4 +1,10 @@
-import { NodeId, ProviderThreadId, ProviderTurnId, RunAttemptId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ZipArchive from "../zipArchive.ts";
 import { makeExportPeer } from "../provider/KiroExportHistory.testkit.ts";
@@ -9,7 +15,14 @@ import { makeKiroNativeHistory } from "@t3tools/provider-kiro/testing";
 import { expect, it } from "@effect/vitest";
 import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { CommandId, EventId, ProjectId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  ProjectId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -258,7 +271,10 @@ const makeImporter = Effect.fn(function* (
     ServerSettings.ServerSettingsService,
     ServerSettingsError
   > = ServerSettings.layerTest(),
-  realScan?: { readonly workspaceRoot: string; readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"] },
+  realScan?: {
+    readonly workspaceRoot: string;
+    readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
+  },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
@@ -402,10 +418,11 @@ const makeImporter = Effect.fn(function* (
           ),
           Layer.succeed(
             AgentSessionScanner.AgentSessionScanner,
-            realScan?.scanner ?? AgentSessionScanner.AgentSessionScanner.of({
-              scan: Effect.die("unused in AgentSessionImporter tests"),
-              recentThreads: () => Stream.fromIterable(candidates),
-            }),
+            realScan?.scanner ??
+              AgentSessionScanner.AgentSessionScanner.of({
+                scan: Effect.die("unused in AgentSessionImporter tests"),
+                recentThreads: () => Stream.fromIterable(candidates),
+              }),
           ),
           Layer.succeed(
             ThreadCommandExecutor.ThreadCommandExecutor,

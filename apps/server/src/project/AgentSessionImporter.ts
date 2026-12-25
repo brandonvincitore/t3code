@@ -1,6 +1,10 @@
 import { reconcileNativeHistory } from "./nativeHistoryReconciliation.ts";
 import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
-import { NativeHistoryReadError, type NativeHistorySyncInput, type NativeHistorySyncResult } from "@t3tools/contracts/nativeHistory";
+import {
+  NativeHistoryReadError,
+  type NativeHistorySyncInput,
+  type NativeHistorySyncResult,
+} from "@t3tools/contracts/nativeHistory";
 import {
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,

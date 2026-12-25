@@ -1,5 +1,15 @@
 import { assert, it, vi } from "@effect/vitest";
-import { CommandId, ContextHandoffId, EventId, MessageId, ProjectId, ProviderThreadId, ProviderTurnId, RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  ContextHandoffId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -162,9 +172,7 @@ it.effect.each([
                 ),
               );
             const now = yield* DateTime.now;
-            const startTurn: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"] = (
-              turn,
-            ) =>
+            const startTurn: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"] = (turn) =>
               Effect.gen(function* () {
                 if (turn.threadId === siblingId) {
                   sibling = {

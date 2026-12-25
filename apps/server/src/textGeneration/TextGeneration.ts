@@ -6,7 +6,11 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable, isProviderThreadTitleGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  isProviderThreadTitleGenerationCapable,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";

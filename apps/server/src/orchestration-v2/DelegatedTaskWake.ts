@@ -1,4 +1,7 @@
-import type { OrchestrationV2ConversationMessage, OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";

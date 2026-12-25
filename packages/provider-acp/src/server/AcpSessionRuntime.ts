@@ -573,7 +573,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const scopeUnit = scopedLaunch.unit;
   const stopper = createScopeStopper(agentScope, scopeUnit);
   yield* Scope.addFinalizer(runtimeScope, stopper.stop());
-  const spawnedAt = yield* Clock.currentTimeMillis.pipe(Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()));
+  const spawnedAt = yield* Clock.currentTimeMillis.pipe(
+    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+  );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
@@ -1377,7 +1379,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   return {
     ownsProcess: Effect.fn("AcpSessionRuntime.ownsProcess")(
       function* (pid: number, parentPid: number, acquiredAt: string) {
-        const now = yield* Clock.currentTimeMillis.pipe(Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()));
+        const now = yield* Clock.currentTimeMillis.pipe(
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        );
         if (
           options.observeProcessIdentity !== true ||
           !Number.isFinite(Date.parse(acquiredAt)) ||

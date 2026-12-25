@@ -1372,7 +1372,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 agent: "opencode",
                 cwd,
                 environment,
-              }))?.tools?.servers ?? (yield* mcpSessions.readTools(input.threadId))?.servers ?? []),
+              }))?.tools?.servers ??
+                (yield* mcpSessions.readTools(input.threadId))?.servers ??
+                []),
           (server) =>
             OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
               client.mcp.add({

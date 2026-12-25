@@ -2945,7 +2945,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const mcpSession = yield* readThreadMcpSession(threadId, cwd, codexServers);
           return {
             mcpSession,
-            tools: mcpSession?.tools ?? (threadId === null ? undefined : yield* mcpSessions.readTools(threadId)),
+            tools:
+              mcpSession?.tools ??
+              (threadId === null ? undefined : yield* mcpSessions.readTools(threadId)),
           };
         });
 

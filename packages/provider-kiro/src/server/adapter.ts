@@ -199,7 +199,6 @@ export function kiroContextUsageFromSessionUpdate(input: {
   });
 }
 
-
 const KiroCompactResult = Schema.Struct({ success: Schema.Boolean });
 const decodeKiroCompactResult = Schema.decodeUnknownOption(KiroCompactResult);
 

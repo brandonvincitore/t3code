@@ -138,7 +138,7 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
-  it("projects controlled native approval guidance through session-open and turn wrappers", () => {
+it("projects controlled native approval guidance through session-open and turn wrappers", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
   const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({
     _tag: "ProviderSessionOpenError",

@@ -4,7 +4,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { makeOpenCodeRuntimeProbe, probeOpenCodeBinary, probeOpenCodeRuntime } from "./versionProbe.ts";
+import {
+  makeOpenCodeRuntimeProbe,
+  probeOpenCodeBinary,
+  probeOpenCodeRuntime,
+} from "./versionProbe.ts";
 import {
   OPENCODE_1_RESPONSES,
   OPENCODE_2_RESPONSES,

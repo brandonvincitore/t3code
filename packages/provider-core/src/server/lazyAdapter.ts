@@ -154,9 +154,7 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
             capture: Effect.fn("ProviderAdapter.lazyCaptureNativeHistory")(function* (input) {
               const unavailable = () =>
                 new NativeHistoryReadError({ status: "unavailable", reason: "unavailable" });
-              const adapter = yield* Cache.get(cache, "adapter").pipe(
-                Effect.mapError(unavailable),
-              );
+              const adapter = yield* Cache.get(cache, "adapter").pipe(Effect.mapError(unavailable));
               if (adapter.nativeHistory === undefined) return yield* unavailable();
               return yield* adapter.nativeHistory.capture(input);
             }),
