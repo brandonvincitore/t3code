@@ -1,8 +1,11 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-// @effect-diagnostics nodeBuiltinImport:off -- Only a freshly owned private export directory is read or removed.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only a freshly owned private export directory is read or removed.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only a freshly owned private export directory is read or removed.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only a freshly owned private export directory is read or removed.
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only a freshly owned private export directory is read or removed.
 import * as NodePath from "node:path";
 import { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import type { NativeHistoryCapture } from "@t3tools/provider-core/server/ProviderAdapter";

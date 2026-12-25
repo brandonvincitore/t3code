@@ -3,7 +3,7 @@ import type { M } from "gt-i18n";
 import type { NativeHistorySyncResult } from "@t3tools/contracts/nativeHistory";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { KiroMemoryActions } from "./kiroMemory.ts";
 import type { createServerEnvironmentAtoms } from "./state/server.ts";
 import {

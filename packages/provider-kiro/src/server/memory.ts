@@ -1,4 +1,16 @@
-import { KiroMemoryCreate, KiroMemoryCreateResult, KiroMemoryDeleteResult, KiroMemoryError, KiroMemoryGetResult, KiroMemoryListOptions, KiroMemoryListResult, KiroMemorySyncStatus, KiroMemoryUpdate, KiroMemoryUpdateResult, type KiroMemoryController } from "@t3tools/contracts/kiroMemory";
+import {
+  KiroMemoryCreate,
+  KiroMemoryCreateResult,
+  KiroMemoryDeleteResult,
+  KiroMemoryError,
+  KiroMemoryGetResult,
+  KiroMemoryListOptions,
+  KiroMemoryListResult,
+  KiroMemorySyncStatus,
+  KiroMemoryUpdate,
+  KiroMemoryUpdateResult,
+  type KiroMemoryController,
+} from "@t3tools/contracts/kiroMemory";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -46,6 +58,7 @@ export const makeKiroMemoryController = Effect.fn("KiroMemory.make")(function* (
     input: unknown,
   ) {
     return yield* Schema.decodeUnknownEffect(schema)(input).pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- Kiro failures can contain account memory text.
       Effect.mapError(() => new KiroMemoryError({ code: "invalid_input" })),
     );
   });
@@ -55,19 +68,27 @@ export const makeKiroMemoryController = Effect.fn("KiroMemory.make")(function* (
       if (!options.settings.enabled)
         return yield* new KiroMemoryError({ code: "provider_unavailable" });
       const runtime = yield* makeRuntime(cwd).pipe(
+        // oxlint-disable-next-line t3code/require-error-cause -- Kiro failures can contain account memory text.
         Effect.mapError(() => new KiroMemoryError({ code: "operation_failed" })),
       );
-      const initialized = yield* runtime
-        .initialize()
-        .pipe(Effect.mapError(() => new KiroMemoryError({ code: "operation_failed" })));
+      const initialized = yield* (
+        runtime
+          .initialize()
+          // oxlint-disable-next-line t3code/require-error-cause -- Kiro failures can contain account memory text.
+          .pipe(Effect.mapError(() => new KiroMemoryError({ code: "operation_failed" })))
+      );
       const methods =
         Option.getOrUndefined(decodeMethods(initialized.agentCapabilities?._meta))?.kiro
           .extensionMethods ?? [];
       if (!methods.includes(method)) return yield* new KiroMemoryError({ code: "unsupported" });
-      const result = yield* runtime
-        .request(method, input)
-        .pipe(Effect.mapError(() => new KiroMemoryError({ code: "operation_failed" })));
+      const result = yield* (
+        runtime
+          .request(method, input)
+          // oxlint-disable-next-line t3code/require-error-cause -- Kiro failures can contain account memory text.
+          .pipe(Effect.mapError(() => new KiroMemoryError({ code: "operation_failed" })))
+      );
       return yield* Schema.decodeUnknownEffect(output)(result).pipe(
+        // oxlint-disable-next-line t3code/require-error-cause -- Kiro failures can contain account memory text.
         Effect.mapError(() => new KiroMemoryError({ code: "invalid_response" })),
       );
     },

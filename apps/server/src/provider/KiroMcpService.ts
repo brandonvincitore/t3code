@@ -1,4 +1,12 @@
-import { KiroMcpError, type KiroMcpAttemptInput, type KiroMcpAuthorizationResult, type KiroMcpBeginSignInInput, type KiroMcpBeginSignInResult, type KiroMcpStatus, type KiroMcpStatusInput } from "@t3tools/contracts/kiroMcp";
+import {
+  KiroMcpError,
+  type KiroMcpAttemptInput,
+  type KiroMcpAuthorizationResult,
+  type KiroMcpBeginSignInInput,
+  type KiroMcpBeginSignInResult,
+  type KiroMcpStatus,
+  type KiroMcpStatusInput,
+} from "@t3tools/contracts/kiroMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,9 +41,12 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
   const resolve = Effect.fn("KiroMcpService.resolve")(function* (input: KiroMcpStatusInput) {
-    const projection = yield* projections
-      .getThreadRecords(input.threadId, ["providerThreads", "providerSessions"])
-      .pipe(Effect.mapError(() => new KiroMcpError({ code: "session_unavailable" })));
+    const projection = yield* (
+      projections
+        .getThreadRecords(input.threadId, ["providerThreads", "providerSessions"])
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep the projection failure private at this RPC boundary.
+        .pipe(Effect.mapError(() => new KiroMcpError({ code: "session_unavailable" })))
+    );
     const thread = projection.providerThreads.find(
       (entry) => entry.id === projection.thread?.activeProviderThreadId,
     );

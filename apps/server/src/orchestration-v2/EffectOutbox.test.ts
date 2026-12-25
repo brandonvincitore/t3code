@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   EventId,
+  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -175,6 +176,47 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       }).pipe(Effect.provide(layerWorker));
 
       assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "cancelled");
+    }),
+  );
+
+  it.effect("claims Stop for an owned start without waiting for a running steer", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:outbox-interrupt-start");
+      const threadId = ThreadId.make("thread:outbox-interrupt-start");
+      const steerId = "effect:outbox-interrupt-start:steer";
+      const stopId = "effect:outbox-interrupt-start:stop";
+      yield* outbox.enqueue([
+        {
+          id: steerId,
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make("session:outbox-interrupt-start"),
+            providerThreadId: ProviderThreadId.make("provider-thread:outbox-interrupt-start"),
+            providerTurnId: ProviderTurnId.make("provider-turn:outbox-interrupt-start"),
+            messageId: MessageId.make("message:outbox-interrupt-start"),
+          },
+        },
+      ]);
+      const steer = yield* outbox.claimNext({ workerId: "turn-worker", lane: "turns" });
+      assert.equal(Option.getOrThrow(steer).id, steerId);
+      yield* outbox.enqueue([
+        {
+          id: stopId,
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.interrupt-start",
+            runId: RunId.make("run:outbox-interrupt-start"),
+            attemptId: RunAttemptId.make("attempt:outbox-interrupt-start"),
+          },
+        },
+      ]);
+      const stop = yield* outbox.claimNext({ workerId: "control-worker", lane: "control" });
+      assert.equal(Option.getOrThrow(stop).id, stopId);
+      assert.equal(Option.getOrThrow(yield* outbox.get(steerId)).status, "running");
     }),
   );
 

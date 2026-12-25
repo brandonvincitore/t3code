@@ -7,8 +7,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import {
+  MANAGED_POLICY_SCHEMA_URL,
+  managedAcpAgentDenial,
   ManagedPolicyLimits,
   ManagedProviderInstance,
   ManagedProviderLimits,

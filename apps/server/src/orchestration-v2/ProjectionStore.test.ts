@@ -8403,15 +8403,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ["transfer:turn-start-commands:fork", "transfer:turn-start-commands:referenced"],
         );
 
-        const planOf = Effect.fn("planOf")(function* (table: string) {
-          const statement = statements.find((query) =>
-            query.includes(`FROM orchestration_v2_projection_${table}`),
-          )!;
-          const params = Array.from({ length: statement.split("?").length - 1 }, () => threadId);
-          return (yield* sql.unsafe<{ readonly detail: string }>(
-            `EXPLAIN QUERY PLAN ${statement}`,
-            params,
-          )).map((row) => row.detail);
+        const plansOf = Effect.fn("plansOf")(function* (table: string) {
+          return yield* Effect.forEach(
+            statements.filter((statement) =>
+              statement.includes(`FROM orchestration_v2_projection_${table}`),
+            ),
+            (statement) =>
+              sql.unsafe<{ readonly detail: string }>(
+                `EXPLAIN QUERY PLAN ${statement}`,
+                Array.from({ length: statement.split("?").length - 1 }, () => threadId),
+              ),
+          ).pipe(Effect.map((rows) => rows.flatMap((plan) => plan.map((row) => row.detail))));
         });
         for (const [table, index] of [
           ["messages", "orchestration_v2_projection_messages_deferred_command_idx"],
@@ -8419,7 +8421,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ["subagents", "orchestration_v2_projection_subagents_routable_idx"],
           ["context_transfers", "orchestration_v2_projection_context_transfers_fork_idx"],
         ] as const) {
-          const plan = yield* planOf(table);
+          const plan = yield* plansOf(table);
           assert.isTrue(
             plan.some((detail) => detail.includes(index)),
             `${table}\n${plan.join("\n")}`,

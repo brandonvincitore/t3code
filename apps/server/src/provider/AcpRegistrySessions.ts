@@ -244,24 +244,33 @@ const make = Effect.gen(function* () {
     };
     const refuseOwned = Effect.fn("AcpRegistrySessions.refuseOwnedDeletion")(function* () {
       const existing = yield* owner(ownership);
-      const legacy = existing === undefined
-        ? yield* threadManagement.getThreadShell(importedThreadId(ownership)).pipe(
-            Effect.mapError((cause) => new AcpRegistryOperationError({
-              reason: "session_delete_failed",
-              message: "Could not inspect the imported ACP session mapping.",
-              cause,
-            })),
-          )
-        : null;
+      const legacy =
+        existing === undefined
+          ? yield* threadManagement.getThreadShell(importedThreadId(ownership)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AcpRegistryOperationError({
+                    reason: "session_delete_failed",
+                    message: "Could not inspect the imported ACP session mapping.",
+                    cause,
+                  }),
+              ),
+            )
+          : null;
       if (existing !== undefined || legacy !== null)
         return yield* new AcpRegistryOperationError({
           reason: "session_delete_failed",
-          message: "This native ACP session belongs to a T3 thread and cannot be deleted here.",
+          message:
+            instance.driverKind === "kiro"
+              ? "This native ACP session belongs to a T3 thread and cannot be deleted here."
+              : "Delete the imported T3 thread before deleting its native ACP session.",
         });
     });
     yield* refuseOwned();
-    yield* requireListed(manager, workspaceRoot, input.sessionId, "session_delete_failed");
-    yield* refuseOwned();
+    if (instance.driverKind === "kiro") {
+      yield* requireListed(manager, workspaceRoot, input.sessionId, "session_delete_failed");
+      yield* refuseOwned();
+    }
     yield* manager.deleteSession({ cwd: workspaceRoot, sessionId: input.sessionId });
     return { deleted: true } as const;
   }, coordinator.withSessionMutation);
@@ -281,7 +290,8 @@ const make = Effect.gen(function* () {
         message: "The ACP agent cannot load or resume native sessions.",
       });
     }
-    yield* requireListed(manager, workspaceRoot, input.sessionId, "session_import_failed");
+    if (instance.driverKind === "kiro")
+      yield* requireListed(manager, workspaceRoot, input.sessionId, "session_import_failed");
     const ownership = {
       driver: instance.driverKind,
       instanceId: input.instanceId,
@@ -416,7 +426,9 @@ const make = Effect.gen(function* () {
       cwd: targetProject.workspaceRoot,
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     });
-    const inScope = listed.sessions.filter((session) => inWorkspace(session, targetProject.workspaceRoot));
+    const inScope = listed.sessions.filter((session) =>
+      inWorkspace(session, targetProject.workspaceRoot),
+    );
     if (inScope.length === 0) return { ...listed, sessions: inScope };
     const owners = yield* findOwners({
       driver: instance.driverKind,
@@ -426,15 +438,19 @@ const make = Effect.gen(function* () {
     const candidates = inScope.flatMap((session) => {
       const owned = owners.get(session.sessionId);
       if (owned?.threadId === null) return [];
-      return [{
-        session,
-        owned,
-        threadId: owned?.threadId ?? importedThreadId({
-          driver: instance.driverKind,
-          instanceId: input.instanceId,
-          sessionId: session.sessionId,
-        }),
-      }];
+      return [
+        {
+          session,
+          owned,
+          threadId:
+            owned?.threadId ??
+            importedThreadId({
+              driver: instance.driverKind,
+              instanceId: input.instanceId,
+              sessionId: session.sessionId,
+            }),
+        },
+      ];
     });
     const shellSnapshot = yield* threadManagement
       .getShellSnapshot({ threadIds: candidates.map(({ threadId }) => threadId) })

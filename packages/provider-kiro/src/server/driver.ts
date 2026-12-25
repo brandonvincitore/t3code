@@ -137,20 +137,16 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv, Path.Path> 
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         buildInitialKiroProviderSnapshot(settings.provider).pipe(
-          Effect.map(stampIdentity),
-          Effect.flatMap((provider) =>
-            Ref.get(workspaceRevision).pipe(
-              Effect.map((revision) => ({ ...provider, workspaceRevision: revision })),
-            ),
-          ),
+          Effect.zipWith(Ref.get(workspaceRevision), (provider, revision) => ({
+            ...stampIdentity(provider),
+            workspaceRevision: revision,
+          })),
         ),
       checkProvider: checkKiroProviderStatus(effectiveConfig, processEnv).pipe(
-        Effect.map(stampIdentity),
-        Effect.flatMap((provider) =>
-          Ref.get(workspaceRevision).pipe(
-            Effect.map((revision) => ({ ...provider, workspaceRevision: revision })),
-          ),
-        ),
+        Effect.zipWith(Ref.get(workspaceRevision), (provider, revision) => ({
+          ...stampIdentity(provider),
+          workspaceRevision: revision,
+        })),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       ),
       enrichSnapshot: ({ getSnapshot, publishSnapshot }) =>

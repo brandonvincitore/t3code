@@ -1,8 +1,11 @@
 import { makeNativeExportCapture, type NativeHistoryExportOptions } from "./nativeHistoryExport.ts";
-// @effect-diagnostics nodeBuiltinImport:off - No-follow reads and descriptor identity checks protect native files from path substitution.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- No-follow reads and descriptor identity checks protect native files from path substitution.
 import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- No-follow reads and descriptor identity checks protect native files from path substitution.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- No-follow reads and descriptor identity checks protect native files from path substitution.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- No-follow reads and descriptor identity checks protect native files from path substitution.
 import * as NodePath from "node:path";
 import { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import { ProviderSessionAccessError } from "@t3tools/provider-core/server/errors";

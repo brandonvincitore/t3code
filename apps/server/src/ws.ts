@@ -3576,17 +3576,20 @@ const layerWsRpc = (
             ? effect
             : Effect.fail(rpcAuthorizationError(requiredScope));
 
+        const providerConfigurationUnsupported = () =>
+          new AcpRegistryOperationError({
+            reason: "providers_unsupported",
+            message: "The ACP agent does not advertise provider configuration.",
+          });
+
         const listAcpRegistryProviders = Effect.fn("ws.acpRegistry.listProviders")(function* (
           input: AcpRegistryListProvidersInput,
         ) {
           const project = yield* acpRegistrySessions.project(input.projectId);
           const { instance, manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
           const snapshot = yield* instance.snapshot.getSnapshot;
-          if (snapshot.configurableProviders !== true) {
-            return yield* new AcpRegistryOperationError({
-              reason: "providers_unsupported",
-              message: "The ACP agent does not advertise provider configuration.",
-            });
+          if (snapshot.configurableProviders !== true || manager.listProviders === undefined) {
+            return yield* providerConfigurationUnsupported();
           }
           return yield* manager.listProviders(project.workspaceRoot);
         });
@@ -3596,6 +3599,9 @@ const layerWsRpc = (
         ) {
           const project = yield* acpRegistrySessions.project(input.projectId);
           const { manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
+          if (manager.listProviders === undefined || manager.setProvider === undefined) {
+            return yield* providerConfigurationUnsupported();
+          }
           if (input.headers !== undefined && Object.keys(input.headers).length > 32) {
             return yield* new AcpRegistryOperationError({
               reason: "provider_configuration_failed",
@@ -3638,6 +3644,9 @@ const layerWsRpc = (
         ) {
           const project = yield* acpRegistrySessions.project(input.projectId);
           const { manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
+          if (manager.listProviders === undefined || manager.disableProvider === undefined) {
+            return yield* providerConfigurationUnsupported();
+          }
           const listed = yield* manager.listProviders(project.workspaceRoot);
           const provider = listed.providers.find(
             (candidate) => candidate.providerId === input.providerId,
@@ -4156,6 +4165,8 @@ const layerWsRpc = (
               "provider.instance_id": input.instanceId,
               "project.id": input.projectId,
             }).pipe(Effect.andThen(acpRegistrySessions.listSessions(input))),
+          [WS_METHODS.serverSyncNativeHistory]: (input) =>
+            agentSessionImporter.syncNativeHistory(input),
           [WS_METHODS.serverImportAcpRegistrySession]: (input) =>
             Effect.annotateCurrentSpan({
               "provider.instance_id": input.instanceId,
@@ -4189,7 +4200,10 @@ const layerWsRpc = (
                     input.instanceId,
                   );
                   const snapshot = yield* instance.snapshot.getSnapshot;
-                  if (snapshot.auth.canLogout !== true) {
+                  if (
+                    snapshot.auth.canLogout !== true ||
+                    (instance.auth === undefined && manager.logout === undefined)
+                  ) {
                     return yield* new AcpRegistryOperationError({
                       reason: "logout_unsupported",
                       message: "The ACP agent does not advertise logout.",
@@ -4206,7 +4220,7 @@ const layerWsRpc = (
                           }),
                       ),
                     );
-                  } else {
+                  } else if (manager.logout !== undefined) {
                     yield* providerSessionManager.closeInstance(input.instanceId).pipe(
                       Effect.mapError(
                         (cause) =>

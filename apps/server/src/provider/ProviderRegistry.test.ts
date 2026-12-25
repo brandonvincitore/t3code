@@ -621,7 +621,9 @@ const layerTestNodeServices = Layer.mergeAll(
 );
 
 it.layer(
-  Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
+  Layer.mergeAll(layerTestNodeServices, layerTestHttpClient).pipe(
+    Layer.provideMerge(ServerSettingsModule.layerTest()),
+  ),
 )("ProviderRegistry", (it) => {
   describe("checkCodexProviderStatus", () => {
     it.effect("uses the app-server account and model list for provider status", () =>

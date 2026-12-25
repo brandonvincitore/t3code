@@ -1,4 +1,8 @@
-import { KiroPowersError, type KiroPowersController, type KiroPowersState } from "@t3tools/contracts/kiroPowers";
+import {
+  KiroPowersError,
+  type KiroPowersController,
+  type KiroPowersState,
+} from "@t3tools/contracts/kiroPowers";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import type { KiroSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -7,7 +11,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeKiroAcpRuntime } from "./acpSupport.ts";
 
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$/;

@@ -52,10 +52,6 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
-import {
-  CLAUDE_PROVIDER,
-  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -3192,8 +3188,7 @@ export const layer: Layer.Layer<
       }
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
-      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts } =
-        handoffContext;
+      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
@@ -3297,7 +3292,9 @@ export const layer: Layer.Layer<
       const budget =
         handedOffAttachments.length === 0 && resumedBudget !== undefined
           ? resumedBudget
-          : handoffContext.budgetWithAttachments(slashCommand ? [] : pendingAttachments(retryHandoff));
+          : handoffContext.budgetWithAttachments(
+              slashCommand ? [] : pendingAttachments(retryHandoff),
+            );
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -3857,7 +3854,9 @@ export const layer: Layer.Layer<
           const recoveredRetry = yield* prepareRetryHandoff(freshContext);
           deliveryTarget = {
             providerThread: recoveredThread,
-            budget: freshContext.budgetWithAttachments(slashCommand ? [] : pendingAttachments(recoveredRetry)),
+            budget: freshContext.budgetWithAttachments(
+              slashCommand ? [] : pendingAttachments(recoveredRetry),
+            ),
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: recoveredRetry,
           };

@@ -1026,7 +1026,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           }),
         );
         yield* Fiber.join(switchedAgain);
-        yield* instance.acpSessionManagement!.setProvider({
+        const setProvider = instance.acpSessionManagement?.setProvider;
+        if (setProvider === undefined)
+          return yield* Effect.die("Expected provider configuration support");
+        yield* setProvider({
           cwd: directory,
           providerId: "main",
           apiType: "openai",

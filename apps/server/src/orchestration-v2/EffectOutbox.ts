@@ -195,6 +195,7 @@ export type EffectLane = (typeof EFFECT_LANES)[number];
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
 const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
+  "provider-turn.interrupt-start": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",
@@ -205,6 +206,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
+  "thread-title.sync": "titles",
   "checkpoint.capture": "housekeeping",
   "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
@@ -555,7 +557,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
             -- not wait for it. A steer the interrupt overtakes is requeued as unread.
             AND NOT (
-              candidate.effect_type = 'provider-turn.interrupt'
+              candidate.effect_type IN ('provider-turn.interrupt', 'provider-turn.interrupt-start')
               AND active.effect_type = 'provider-turn.steer'
             )
         )

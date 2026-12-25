@@ -8,11 +8,10 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as NetService from "@t3tools/shared/Net";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   makePersistedServerRuntimeState,
@@ -82,13 +81,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
       yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
       yield* fs.writeFileString(path.join(baseDir, "userdata", "server-runtime.json"), "not json");
 
-      yield* Command.runWith(cli, { version: "0.0.0" })([
-        "policy",
-        "show",
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]);
+      yield* runCliWith(["policy", "show", "--json", "--base-dir", baseDir]);
 
       const lines = yield* TestConsole.logLines;
       assert.lengthOf(lines, 1);
@@ -117,12 +110,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
         JSON.stringify({ schemaVersion: 1, organization: "Tilde Corp" }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })([
-        "policy",
-        "templates",
-        "~/out",
-        "--policy=~/policy.json",
-      ]).pipe(
+      yield* runCliWith(["policy", "templates", "~/out", "--policy=~/policy.json"]).pipe(
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provide(NetService.layer),
       );
@@ -150,11 +138,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
         );
 
         for (const directory of ["", "   "]) {
-          const result = yield* Command.runWith(cli, { version: "0.0.0" })([
-            "policy",
-            "templates",
-            directory,
-          ]).pipe(Effect.provide(NetService.layer), Effect.result);
+          const result = yield* runCliWith(["policy", "templates", directory]).pipe(
+            Effect.provide(NetService.layer),
+            Effect.result,
+          );
           assert.strictEqual(result._tag, "Failure");
         }
         assert.deepStrictEqual(yield* fs.readDirectory(cwd), []);
@@ -172,7 +159,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
         JSON.stringify({ schemaVersion: 1, organization: "Tilde Corp" }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })(["policy", "check", "~/policy.json"]).pipe(
+      yield* runCliWith(["policy", "check", "~/policy.json"]).pipe(
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provide(NetService.layer),
       );

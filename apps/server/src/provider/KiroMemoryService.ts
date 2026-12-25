@@ -1,4 +1,17 @@
-import { KiroMemoryError, type KiroMemoryCreateInput, type KiroMemoryCreateResult, type KiroMemoryDeleteResult, type KiroMemoryGetInput, type KiroMemoryGetResult, type KiroMemoryListInput, type KiroMemoryListResult, type KiroMemorySyncStatus, type KiroMemoryTarget, type KiroMemoryUpdateInput, type KiroMemoryUpdateResult } from "@t3tools/contracts/kiroMemory";
+import {
+  KiroMemoryError,
+  type KiroMemoryCreateInput,
+  type KiroMemoryCreateResult,
+  type KiroMemoryDeleteResult,
+  type KiroMemoryGetInput,
+  type KiroMemoryGetResult,
+  type KiroMemoryListInput,
+  type KiroMemoryListResult,
+  type KiroMemorySyncStatus,
+  type KiroMemoryTarget,
+  type KiroMemoryUpdateInput,
+  type KiroMemoryUpdateResult,
+} from "@t3tools/contracts/kiroMemory";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -38,9 +51,12 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const resolve = Effect.fn("KiroMemoryService.resolve")(function* (input: KiroMemoryTarget) {
-    const project = yield* projects
-      .get(input.projectId)
-      .pipe(Effect.mapError(() => new KiroMemoryError({ code: "project_unavailable" })));
+    const project = yield* (
+      projects
+        .get(input.projectId)
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep the project storage failure private at this RPC boundary.
+        .pipe(Effect.mapError(() => new KiroMemoryError({ code: "project_unavailable" })))
+    );
     if (Option.isNone(project)) return yield* new KiroMemoryError({ code: "project_unavailable" });
     const instance = yield* registry.getInstance(input.instanceId);
     if (!instance?.enabled || instance.driverKind !== "kiro" || !instance.kiroMemory)

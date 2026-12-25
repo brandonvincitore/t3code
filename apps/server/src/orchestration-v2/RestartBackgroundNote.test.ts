@@ -78,6 +78,23 @@ it("keeps the note for the provider thread that lost the work across a provider 
   assert.deepEqual(pending(later, [root, onCodex, backOnClaude, later]), []);
 });
 
+it("keeps restart work pending across a completed wake that never prompted", () => {
+  const cut = run(1, claudeThread, { restartCancelledBackgroundWork: lost });
+  const wake = run(2, claudeThread);
+  const next = run(3, claudeThread);
+  const pending = (unprompted: ReadonlySet<MessageId>) =>
+    pendingRestartCancelledBackgroundWork({
+      runs: [cut, wake, next],
+      providerTurns: [turnFor(wake)],
+      unpromptedMessageIds: () => unprompted,
+      run: next,
+      attempts: [{ id: next.activeAttemptId!, runId: next.id }],
+    });
+
+  assert.deepEqual(pending(new Set([wake.userMessageId])), lost);
+  assert.deepEqual(pending(new Set()), []);
+});
+
 it("lists each native child once across unfinished restarts, including pre-upgrade runs", () => {
   const shell = { kind: "shell" as const, id: "resume:codex:child-a", label: "build" };
   const runs: OrchestrationV2Run[] = [];
