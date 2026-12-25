@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { BUFFERED_PROVIDER_NOTIFICATION_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -77,6 +78,49 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       ),
     ).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([false, true])(
+  "prepares the buffered wake index at the current schema head (legacy index: %s)",
+  (legacyIndex) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-wake-index-" });
+      const dbPath = path.join(tempDir, "statev2.sqlite");
+      const indexName = "orchestration_v2_projection_messages_buffered_notification_idx";
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+        if (legacyIndex) {
+          const legacyPredicate = BUFFERED_PROVIDER_NOTIFICATION_CONDITION.replace(
+            /\s+AND json_valid\(payload_json\)/,
+            "",
+          );
+          yield* sql`
+            CREATE INDEX ${sql(indexName)}
+            ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
+            WHERE ${sql.literal(legacyPredicate)}
+          `;
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const [index] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ${indexName}
+        `;
+        assert.include(index?.sql ?? "", BUFFERED_PROVIDER_NOTIFICATION_CONDITION);
+        const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+          SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+        `;
+        assert.deepEqual(
+          history.map((row) => [row.migration_id, row.name]),
+          migrationManifest,
+        );
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const ownT3Home = Effect.fn(function* () {
