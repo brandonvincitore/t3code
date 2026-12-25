@@ -1,14 +1,7 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { AcpRegistryListSessionsResult } from "@t3tools/contracts/acpRegistry";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { Project } from "@t3tools/contracts/project";
 import * as Result from "effect/Result";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import {
   defaultProviderContinuationIdentity,
@@ -19,6 +12,7 @@ import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperatio
 import { assert, describe, it } from "@effect/vitest";
 import { AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
 import {
+  EventId,
   MessageId,
   ProjectId,
   ProviderThreadId,
@@ -35,10 +29,13 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
-import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeMcpTestBaseLayer,
+  makeScriptedProviderAdapter,
+} from "../../testkit/McpToolkitSupport.ts";
 import {
   makeProviderThread,
   makeRun,
@@ -54,9 +51,13 @@ const acpDriver = ProviderDriverKind.make("acpRegistry");
 const acpInstanceId = ProviderInstanceId.make("acp-test");
 const acpProjectId = ProjectId.make("project:acp");
 
-const makeTestAcpProvider = (): ServerProvider => ({
-  instanceId: acpInstanceId,
-  driver: acpDriver,
+const makeTestAcpProvider = (
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  canResume: boolean,
+): ServerProvider => ({
+  instanceId,
+  driver,
   enabled: true,
   installed: true,
   version: "1.0.0",
@@ -66,48 +67,127 @@ const makeTestAcpProvider = (): ServerProvider => ({
   models: [],
   slashCommands: [],
   skills: [],
-  nativeSessions: { canList: true, canLoad: true, canResume: true, canDelete: true },
+  nativeSessions: { canList: true, canLoad: true, canResume, canDelete: true },
 });
 
-const makeAcpInstance = (
-  acpSessionManagement: NonNullable<ProviderInstance["acpSessionManagement"]>,
-): ProviderInstance => {
-  const provider = makeTestAcpProvider();
+const makeAcpInstance = (input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly cwd: string;
+  readonly canResume: boolean;
+  readonly management: NonNullable<ProviderInstance["acpSessionManagement"]>;
+}): ProviderInstance => {
+  const { instanceId, driver, cwd, canResume, management } = input;
+  const provider = makeTestAcpProvider(instanceId, driver, canResume);
   return {
-    instanceId: acpInstanceId,
-    driverKind: acpDriver,
-    continuationIdentity: defaultProviderContinuationIdentity({
-      driverKind: acpDriver,
-      instanceId: acpInstanceId,
-    }),
+    instanceId,
+    driverKind: driver,
+    continuationIdentity: defaultProviderContinuationIdentity({ driverKind: driver, instanceId }),
     displayName: "ACP Test",
     enabled: true,
     snapshot: {
       resolveMaintenance: () =>
         Effect.succeed(
-          makeManualOnlyProviderMaintenanceCapabilities({
-            provider: acpDriver,
-            packageName: null,
-          }),
+          makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
         ),
       getSnapshot: Effect.succeed(provider),
       refresh: Effect.succeed(provider),
       streamChanges: Stream.empty,
       applyUsageLimits: () => Effect.void,
     },
-    orchestrationAdapter: {
-      instanceId: acpInstanceId,
-      driver: acpDriver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-      openSession: () => Effect.die("session opening is not exercised by AcpRegistrySessions"),
-    },
+    orchestrationAdapter: makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: "default",
+      cwd,
+      capabilities: CodexProviderCapabilities,
+      turns: [],
+    }),
     textGeneration: fromRunner("acp-test", () =>
-      Effect.die("text generation is not exercised by AcpRegistrySessions"),
+      Effect.die("text generation is outside the ACP session-management boundary"),
     ),
-    acpSessionManagement,
+    acpSessionManagement: management,
   };
 };
+
+const layerReadyStartup = Layer.succeed(ServerRuntimeStartup.ServerRuntimeStartup, {
+  awaitCommandReady: Effect.void,
+  markHttpListening: Effect.void,
+  enqueueCommand: (effect) => effect,
+});
+
+const makeAcpTestLayer = (
+  instance: ProviderInstance,
+  importNativeHistory: AgentSessionImporter.AgentSessionImporter["Service"]["importNativeHistory"],
+  onLaunch?: () => void,
+) => {
+  const base = makeMcpTestBaseLayer({ prefix: "t3-acp-sessions-" });
+  const layerInstance = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (registry) => ({
+      ...registry,
+      getInstance: (id) =>
+        id === instance.instanceId ? Effect.succeed(instance) : registry.getInstance(id),
+    })),
+  );
+  const layerImporter = Layer.effect(
+    AgentSessionImporter.AgentSessionImporter,
+    Effect.map(AgentSessionImporter.AgentSessionImporter, (importer) => ({
+      ...importer,
+      importNativeHistory,
+    })),
+  );
+  const layerLaunch =
+    onLaunch === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ThreadLaunchService.ThreadLaunchService,
+          Effect.map(ThreadLaunchService.ThreadLaunchService, (launches) => ({
+            ...launches,
+            launch: (input) => Effect.sync(onLaunch).pipe(Effect.andThen(launches.launch(input))),
+          })),
+        );
+  return AcpRegistrySessions.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        AcpRegistryRuntimeCoordinator.layer,
+        layerReadyStartup,
+        layerInstance,
+        layerImporter,
+        layerLaunch,
+      ).pipe(Layer.provideMerge(base)),
+    ),
+  );
+};
+
+const seedProject = Effect.fn("test.AcpRegistrySessions.seedProject")(function* (
+  projectId: ProjectId,
+  workspaceRoot: string,
+) {
+  const store = yield* ProjectStore.ProjectStoreV2;
+  const timestamp = "2026-10-23T00:00:00.000Z";
+  yield* store.apply({
+    type: "project.created",
+    eventId: EventId.make(`project:${projectId}:created`),
+    sequence: 1,
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: timestamp,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    payload: {
+      projectId,
+      title: "ACP",
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  });
+});
 
 const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
   sessionId: string,
@@ -180,7 +260,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const otherProjectId = ProjectId.make("project:acp-other");
-      let ownerRoot = "/workspace/acp";
       const repaired: Array<{ threadId: ThreadId; workspaceRoot: string }> = [];
       const deleted: Array<string> = [];
       const session = (sessionId: string) => ({
@@ -199,89 +278,47 @@ it.effect(
           }),
         );
       const instance = makeAcpInstance({
-        listSessions: ({ cwd }) =>
-          Effect.succeed({
-            sessions:
-              cwd === "/workspace/acp"
-                ? [
-                    "new",
-                    "pending",
-                    "complete",
-                    "ran",
-                    "archived",
-                    "owned-session",
-                    "cross-project",
-                  ].map(session)
-                : [],
-            nextCursor: null,
-            canLoad: true,
-            canResume: true,
-            canDelete: true,
-          }),
-        deleteSession: ({ sessionId }) =>
-          Effect.sync(() => {
-            deleted.push(sessionId);
-          }),
-        logout: unsupported,
-        listProviders: unsupported,
-        setProvider: unsupported,
-        disableProvider: unsupported,
+        instanceId: acpInstanceId,
+        driver: acpDriver,
+        cwd: "/workspace/acp",
+        canResume: true,
+        management: {
+          listSessions: ({ cwd }) =>
+            Effect.succeed({
+              sessions:
+                cwd === "/workspace/acp"
+                  ? [
+                      "new",
+                      "pending",
+                      "complete",
+                      "ran",
+                      "archived",
+                      "owned-session",
+                      "cross-project",
+                    ].map(session)
+                  : [],
+              nextCursor: null,
+              canLoad: true,
+              canResume: true,
+              canDelete: true,
+            }),
+          deleteSession: ({ sessionId }) =>
+            Effect.sync(() => {
+              deleted.push(sessionId);
+            }),
+          logout: unsupported,
+          listProviders: unsupported,
+          setProvider: unsupported,
+          disableProvider: unsupported,
+        },
       });
-
-      const baseLayer = makeMcpTestBaseLayer({ prefix: "t3-acp-sessions-" });
-      const depsLayer = Layer.mergeAll(
-        AcpRegistryRuntimeCoordinator.layer,
-        Layer.succeed(
-          ServerRuntimeStartup.ServerRuntimeStartup,
-          ServerRuntimeStartup.ServerRuntimeStartup.of({
-            awaitCommandReady: Effect.void,
-            markHttpListening: Effect.void,
-            enqueueCommand: (effect) => effect,
-          }),
-        ),
-        Layer.effect(
-          ProjectService.ProjectService,
-          Effect.map(ProjectService.ProjectService, (base) =>
-            ProjectService.ProjectService.of({
-              ...base,
-              getById: (id) =>
-                Effect.succeedSome({
-                  id,
-                  title: "ACP",
-                  workspaceRoot: id === acpProjectId ? ownerRoot : "/workspace/acp",
-                  defaultModelSelection: null,
-                  scripts: [],
-                  createdAt: "2026-10-23T00:00:00.000Z",
-                  updatedAt: "2026-10-23T00:00:00.000Z",
-                  deletedAt: null,
-                }),
-            }),
-          ),
-        ),
-        Layer.effect(
-          ProviderInstanceRegistry.ProviderInstanceRegistry,
-          Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (base) =>
-            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-              ...base,
-              getInstance: () => Effect.succeed(instance),
-            }),
-          ),
-        ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
-        Layer.succeed(
-          AgentSessionImporter.AgentSessionImporter,
-          AgentSessionImporter.AgentSessionImporter.of({
-            importRecentAgentThreads: () => Effect.die("unused"),
-            syncNativeHistory: () => Effect.die("unused"),
-            importNativeHistory: ({ threadId, workspaceRoot }) =>
-              Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
-          }),
-        ),
-      ).pipe(Layer.provideMerge(baseLayer));
-
-      const testLayer = AcpRegistrySessions.layer.pipe(Layer.provideMerge(depsLayer));
+      const testLayer = makeAcpTestLayer(instance, ({ threadId, workspaceRoot }) =>
+        Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
+      );
 
       yield* Effect.gen(function* () {
         const acpSessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+        yield* seedProject(acpProjectId, "/workspace/acp");
         const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
         const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
         const ran = yield* seedAcpThread("ran", { imported: false, ran: true });
@@ -364,7 +401,8 @@ it.effect(
         assert.deepEqual(deleted, ["new"]);
 
         // The owner project moved, and a new project now points to the session's original directory.
-        ownerRoot = "/workspace/moved";
+        yield* seedProject(acpProjectId, "/workspace/moved");
+        yield* seedProject(otherProjectId, "/workspace/acp");
         const otherListing = yield* acpSessions.listSessions({
           instanceId: acpInstanceId,
           projectId: otherProjectId,
@@ -410,144 +448,119 @@ const page: AcpRegistryListSessionsResult = {
   canDelete: true,
 };
 
-const setup = Effect.fn("test.AcpRegistrySessions.setup")(function* (sessionDriver = driver) {
-  const sql = yield* SqlClient.SqlClient;
-  const calls = { launches: 0, imports: 0, deletions: 0, cursors: [] as Array<string | undefined> };
+const makeNativeSessionHarness = (sessionDriver: ProviderDriverKind) => {
+  const calls = { launches: 0, imports: 0, deletions: 0 };
   const pages = new Map<string | undefined, AcpRegistryListSessionsResult>([[undefined, page]]);
-  const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
-  const snapshot = {
-    nativeSessions: { canList: true, canLoad: true, canResume: false, canDelete: true },
-  } as ServerProvider;
-  const instance = {
+  const instance = makeAcpInstance({
     instanceId,
-    driverKind: sessionDriver,
-    snapshot: { getSnapshot: Effect.succeed(snapshot) },
-    acpSessionManagement: {
-      listSessions: ({ cursor }: { readonly cwd: string; readonly cursor?: string }) =>
-        Effect.sync(() => {
-          calls.cursors.push(cursor);
-          return pages.get(cursor) ?? { ...page, sessions: [] };
-        }),
+    driver: sessionDriver,
+    cwd,
+    canResume: false,
+    management: {
+      listSessions: ({ cursor }) =>
+        Effect.sync(() => pages.get(cursor) ?? { ...page, sessions: [] }),
       deleteSession: () =>
         Effect.sync(() => {
           calls.deletions += 1;
         }),
     },
-  } as unknown as ProviderInstance;
-  const context = yield* Layer.build(
-    AcpRegistrySessions.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectService.ProjectService, {
-            getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: cwd } as Project),
-          }),
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-            getInstance: () => Effect.succeed(instance),
-          }),
-          Layer.mock(ProviderRegistry.ProviderRegistry, { getProviders: Effect.succeed([]) }),
-          AcpRegistryRuntimeCoordinator.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService, {
-            getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
-            getShellSnapshot: (options) =>
-              Effect.succeed({
-                schemaVersion: 2,
-                snapshotSequence: 0,
-                projects: [],
-                threads: (options?.threadIds ?? []).flatMap((id) => {
-                  const shell = shells.get(id);
-                  return shell === undefined || shell.deletedAt !== null ? [] : [shell];
-                }),
-                archivedThreads: [],
-              }),
-          }),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService, {
-            launch: (input) =>
-              Effect.gen(function* () {
-                calls.launches += 1;
-                return yield* new ThreadLaunchService.ThreadLaunchError({
-                  operation: "create-thread",
-                  commandId: input.commandId,
-                  projectId,
-                  cause: new Error("Unexpected thread launch"),
-                });
-              }),
-          }),
-          Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup, {
-            enqueueCommand: (effect) => effect,
-          }),
-          Layer.mock(AgentSessionImporter.AgentSessionImporter, {
-            importNativeHistory: () =>
-              Effect.sync(() => {
-                calls.imports += 1;
-                return 0;
-              }),
-          }),
-          Layer.succeed(SqlClient.SqlClient, sql),
-          Layer.succeed(
-            SecureRandom.SecureRandom,
-            SecureRandom.make((size) => new Uint8Array(size)),
-          ),
-        ),
-      ),
-      Layer.provide(NodeServices.layer),
-    ),
-  );
-  const service = yield* Effect.service(AcpRegistrySessions.AcpRegistrySessions).pipe(
-    Effect.provide(context),
-  );
-  const seedOwner = Effect.fn("test.AcpRegistrySessions.seedOwner")(function* (
-    ownerId: ThreadId,
-    providerInstanceId = instanceId,
-    deleted = false,
-  ) {
-    shells.set(ownerId, {
-      id: ownerId,
-      projectId,
-      historyOrigin: "native",
-      latestRunId: RunId.make("existing-run"),
-      deletedAt: deleted ? "2026-11-09T00:00:00.000Z" : null,
-    } as OrchestrationV2ThreadShell);
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_provider_threads
-        (provider_thread_id, thread_id, owner_node_id, provider, driver, provider_instance_id, provider_session_id, status, updated_at, payload_json)
-      VALUES (${`provider:${ownerId}`}, ${ownerId}, NULL, ${providerInstanceId}, ${sessionDriver}, ${providerInstanceId}, NULL, 'idle', '2026-11-09T00:00:00.000Z',
-        ${JSON.stringify({ nativeThreadRef: { nativeId: target.sessionId } })})
-    `;
   });
-  return { service, calls, pages, shells, seedOwner };
-});
+  const layer = makeAcpTestLayer(
+    instance,
+    () =>
+      Effect.sync(() => {
+        calls.imports += 1;
+        return 0;
+      }),
+    () => {
+      calls.launches += 1;
+    },
+  );
+  const seedThread = Effect.fn("test.AcpRegistrySessions.seedNativeThread")(function* (
+    threadId: ThreadId,
+    ownsNativeSession: boolean,
+  ) {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = DateTime.makeUnsafe("2026-11-09T00:00:00.000Z");
+    const thread = makeThread(threadId, now, {
+      projectId,
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "default" },
+      historyOrigin: "native",
+    });
+    const events: OrchestrationV2DomainEvent[] = [
+      threadCreatedEvent(`${threadId}:created`, thread),
+    ];
+    if (ownsNativeSession) {
+      events.push(
+        providerThreadUpdatedEvent(
+          `${threadId}:provider-thread`,
+          makeProviderThread(threadId, ProviderThreadId.make(`provider:${threadId}`), now, {
+            driver: sessionDriver,
+            providerInstanceId: instanceId,
+            nativeThreadRef: {
+              driver: sessionDriver,
+              nativeId: target.sessionId,
+              strength: "strong",
+            },
+          }),
+        ),
+        runEvent(
+          `${threadId}:run`,
+          "run.updated",
+          makeRun(threadId, RunId.make("existing-run"), now, {
+            providerInstanceId: instanceId,
+            modelSelection: thread.modelSelection,
+          }),
+        ),
+      );
+    }
+    yield* sink.write({ events });
+    return thread;
+  });
+  return { calls, pages, seedThread, layer };
+};
 
 describe("ACP native session ownership", () => {
   it.effect(
     "recognizes ordinary T3-owned native sessions without creating a duplicate import",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* setup();
+    () => {
+      const h = makeNativeSessionHarness(driver);
+      return Effect.gen(function* () {
+        const service = yield* AcpRegistrySessions.AcpRegistrySessions;
+        yield* seedProject(projectId, cwd);
         const owner = ThreadId.make("ordinary-t3-thread");
-        yield* h.seedOwner(owner);
-        const result = yield* Effect.result(h.service.importSession(target));
+        const thread = yield* h.seedThread(owner, true);
+        const result = yield* Effect.result(service.importSession(target));
         assert.ok(Result.isSuccess(result));
         assert.deepEqual(result.success, { threadId: owner, imported: false });
         assert.equal(h.calls.launches, 0);
         assert.equal(h.calls.imports, 0);
-        const listed = yield* h.service.listSessions({ instanceId, projectId });
+        const listed = yield* service.listSessions({ instanceId, projectId });
         assert.equal(listed.sessions[0]?.importedThreadId, owner);
         assert.equal(
-          (yield* h.service.deleteSession(target).pipe(Effect.flip)).reason,
+          (yield* service.deleteSession(target).pipe(Effect.flip)).reason,
           "session_delete_failed",
         );
-        const initial = h.shells.get(owner)!;
-        h.shells.set(owner, {
-          ...initial,
-          latestRunId: null,
-          projectId: ProjectId.make("another-project"),
+        const sql = yield* SqlClient.SqlClient;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${owner}`;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("native-owner-moved"),
+              type: "thread.metadata-updated",
+              threadId: owner,
+              occurredAt: thread.updatedAt,
+              payload: { ...thread, projectId: ProjectId.make("another-project") },
+            },
+          ],
         });
-        assert.deepEqual(yield* h.service.importSession(target), {
+        assert.deepEqual(yield* service.importSession(target), {
           threadId: owner,
           imported: true,
         });
         assert.equal(h.calls.imports, 1);
-        const sql = yield* SqlClient.SqlClient;
         yield* sql`
           INSERT INTO orchestration_v2_projection_nodes
             (node_id, thread_id, root_node_id, kind, status, payload_json)
@@ -558,44 +571,53 @@ describe("ACP native session ownership", () => {
           SET thread_id = NULL, owner_node_id = 'native-owner-node'
           WHERE provider_thread_id = ${`provider:${owner}`}
         `;
-        assert.deepEqual(yield* h.service.importSession(target), {
+        assert.deepEqual(yield* service.importSession(target), {
           threadId: owner,
           imported: false,
         });
         assert.equal(
-          (yield* h.service.listSessions({ instanceId, projectId })).sessions[0]?.importedThreadId,
+          (yield* service.listSessions({ instanceId, projectId })).sessions[0]?.importedThreadId,
           owner,
         );
-        const shell = h.shells.get(owner);
-        assert.ok(shell);
-        h.shells.set(owner, {
-          ...shell,
-          deletedAt: DateTime.makeUnsafe("2026-11-09T00:00:00.000Z"),
+        const deletedAt = DateTime.makeUnsafe("2026-11-10T00:00:00.000Z");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("native-owner-deleted"),
+              type: "thread.deleted",
+              threadId: owner,
+              occurredAt: deletedAt,
+              payload: { ...thread, deletedAt },
+            },
+          ],
         });
         assert.equal(
-          (yield* h.service.importSession(target).pipe(Effect.flip)).reason,
+          (yield* service.importSession(target).pipe(Effect.flip)).reason,
           "session_import_failed",
         );
-        h.shells.delete(owner);
+        yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${owner}`;
         assert.equal(
-          (yield* h.service.importSession(target).pipe(Effect.flip)).reason,
+          (yield* service.importSession(target).pipe(Effect.flip)).reason,
           "session_import_failed",
         );
         assert.equal(
-          (yield* h.service.deleteSession(target).pipe(Effect.flip)).reason,
+          (yield* service.deleteSession(target).pipe(Effect.flip)).reason,
           "session_delete_failed",
         );
         assert.equal(h.calls.launches, 0);
         assert.equal(h.calls.imports, 1);
         assert.equal(h.calls.deletions, 0);
-      }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+      }).pipe(Effect.provide(h.layer));
+    },
   );
 
   it.effect.each([driver, acpDriver])(
     "validates paged project membership before importing or deleting a %s session",
-    (sessionDriver) =>
-      Effect.gen(function* () {
-        const h = yield* setup(sessionDriver);
+    (sessionDriver) => {
+      const h = makeNativeSessionHarness(sessionDriver);
+      return Effect.gen(function* () {
+        const service = yield* AcpRegistrySessions.AcpRegistrySessions;
+        yield* seedProject(projectId, cwd);
         const imported = AcpRegistrySessions.importedThreadId({
           driver: sessionDriver,
           instanceId,
@@ -606,21 +628,15 @@ describe("ACP native session ownership", () => {
           ...page,
           sessions: [{ ...nativeSession, cwd: "/workspace/other" }],
         });
-        const deletion = yield* h.service.deleteSession(target).pipe(Effect.result);
-        h.shells.set(imported, {
-          id: imported,
-          projectId,
-          historyOrigin: "native",
-          latestRunId: null,
-          deletedAt: null,
-        } as OrchestrationV2ThreadShell);
-        const repair = yield* h.service.importSession(target).pipe(Effect.result);
+        const deletion = yield* service.deleteSession(target).pipe(Effect.result);
+        yield* h.seedThread(imported, false);
+        const repair = yield* service.importSession(target).pipe(Effect.result);
         assert.deepEqual([deletion._tag, repair._tag], ["Failure", "Failure"]);
         assert.equal(h.calls.deletions, 0);
         assert.equal(h.calls.imports, 0);
         assert.equal(h.calls.launches, 0);
         h.pages.set("second", page);
-        assert.deepEqual(yield* h.service.importSession(target), {
+        assert.deepEqual(yield* service.importSession(target), {
           threadId: imported,
           imported: true,
         });
@@ -628,10 +644,11 @@ describe("ACP native session ownership", () => {
         h.pages.set(undefined, { ...page, sessions: [], nextCursor: "loop" });
         h.pages.set("loop", { ...page, sessions: [], nextCursor: "loop" });
         assert.equal(
-          (yield* h.service.importSession(target).pipe(Effect.flip)).reason,
+          (yield* service.importSession(target).pipe(Effect.flip)).reason,
           "session_import_failed",
         );
         assert.equal(h.calls.imports, 1);
-      }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+      }).pipe(Effect.provide(h.layer));
+    },
   );
 });
