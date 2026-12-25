@@ -342,7 +342,7 @@ export const crossFileTests = (
 ) => [
   ...(affected.includes("@t3tools/provider-acp")
     ? [
-        "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts",
         "apps/server/src/provider/acp/AcpSessionRuntime.processTree.test.ts",
       ]
     : []),
@@ -362,7 +362,7 @@ export const crossFileTests = (
       file === "apps/server/src/provider/ProviderHostLive.ts",
   )
     ? [
-        "apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/KiroAdapter.test.ts",
         "apps/server/src/provider/KiroNativeHistory.test.ts",
         "apps/server/src/provider/KiroNativeTitles.test.ts",
         "apps/server/src/provider/KiroSecretStorage.test.ts",

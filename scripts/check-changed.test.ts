@@ -55,7 +55,7 @@ describe("check:changed", () => {
     if (file.startsWith("packages/provider-acp/") || file.startsWith("packages/provider-core/")) {
       assert.include(
         crossFileTests(files, affected),
-        "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts",
       );
       assert.include(
         crossFileTests(files, affected),
@@ -64,7 +64,7 @@ describe("check:changed", () => {
     }
     assert.equal(
       crossFileTests(files, affected).includes(
-        "apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/KiroAdapter.test.ts",
       ),
       expected,
     );
