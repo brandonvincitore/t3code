@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -22,9 +23,9 @@ it.effect("gives providers the managed policy", () =>
     Effect.provide(
       ProviderHostLive.layer.pipe(
         Layer.provideMerge(
-          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-            shouldRunScopeWork: () => Effect.succeed(false),
-          }),
+          BackgroundPolicy.layer.pipe(
+            Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+          ),
         ),
         Layer.provideMerge(ServerSettings.layerTest({}, managedPolicy)),
         Layer.provideMerge(ServerSecretStore.layer),

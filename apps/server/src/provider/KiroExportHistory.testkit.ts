@@ -1,7 +1,6 @@
-import * as Schema from "effect/Schema";
-// @effect-diagnostics nodeBuiltinImport:off -- The peer is a free isolated Node ACP fixture, never a provider CLI.
-import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 
 const encodeSource = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

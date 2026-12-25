@@ -540,3 +540,30 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     }
   }),
 );
+
+it.effect("cancels the exact run on a linked environment that predates followRestart", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_interrupt: [
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: 'Unknown argument "followRestart". Accepted arguments: threadId, runId, reason.',
+        }),
+        { threadId: "thread-1", runId: "turn-1", status: "interrupt_requested" },
+      ],
+    });
+    const stop = yield* Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.interrupt("thread-1", "env-b", "turn-1", { once: true }),
+    ).pipe(Effect.provide(there.layer));
+    assert.strictEqual(stop, "stopped");
+    const args = {
+      threadId: "thread-1",
+      runId: "turn-1",
+      reason: "Its workflow run was cancelled",
+    };
+    assert.deepStrictEqual(
+      there.calls.map((call) => call.arguments),
+      [{ ...args, followRestart: true }, args],
+    );
+  }),
+);

@@ -345,11 +345,28 @@ export const make = Effect.gen(function* () {
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
-    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+    const args = {
       threadId,
-      ...(runId === undefined ? {} : { runId, followRestart: true }),
+      ...(runId === undefined ? {} : { runId }),
       reason: "Its workflow run was cancelled",
-    });
+    };
+    const stop = (followRestart: boolean) =>
+      callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+        ...args,
+        ...(followRestart ? { followRestart: true } : {}),
+      });
+    // Older peers validate arguments before dispatching. Keep the exact run ID on fallback.
+    const request =
+      runId === undefined
+        ? stop(false)
+        : stop(true).pipe(
+            Effect.catch((error) =>
+              error.code === "invalid_request" &&
+              error.message.includes('Unknown argument "followRestart". Accepted arguments:')
+                ? stop(false)
+                : Effect.fail(error),
+            ),
+          );
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",

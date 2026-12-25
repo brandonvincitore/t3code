@@ -13,6 +13,8 @@ import * as NodeUtil from "node:util";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
@@ -39,6 +41,33 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("reports progress while repairing the index at the current schema head", () =>
+    Effect.gen(function* () {
+      yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+      const current = yield* Ref.make<Progress | null>(null);
+      const events: Array<{ message: string; progress: Progress | null }> = [];
+      const logger = Logger.make((options) => {
+        events.push({ message: String(options.message), progress: Ref.getUnsafe(current) });
+      });
+      assert.deepStrictEqual(
+        yield* runMigrations().pipe(
+          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        ),
+        [],
+      );
+      assert.deepStrictEqual(events, [
+        { message: DATABASE_MIGRATIONS_STARTED_MESSAGE, progress: null },
+        {
+          message: `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 1, long step)`,
+          progress: { current: 1, total: 1, long: true },
+        },
+        { message: DATABASE_MIGRATIONS_FINISHED_MESSAGE, progress: null },
+      ]);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -89,7 +118,10 @@ describe("runMigrations", () => {
       );
       assert.deepStrictEqual(
         steps.map((step) => step && { current: step.current, total: step.total }),
-        v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
+        Array.from({ length: v2Migrations.length + 1 }, (_, index) => ({
+          current: index + 1,
+          total: v2Migrations.length + 1,
+        })),
       );
       assert.isTrue(steps.some((step) => step?.long));
       assert.deepStrictEqual(loggedSteps, steps);
