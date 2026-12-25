@@ -1,3 +1,4 @@
+import { BUFFERED_PROVIDER_NOTIFICATION_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
@@ -18,7 +19,6 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
-import { BUFFERED_PROVIDER_NOTIFICATION_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -710,7 +710,6 @@ const needsBufferedNotificationIndex = Effect.gen(function* () {
   `;
   return rows.length === 0;
 });
-
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const { latest, preview } = yield* checkMigrations();
   return latest < BUILD_MIGRATION_HEAD || preview || (yield* needsBufferedNotificationIndex);
@@ -727,8 +726,14 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const repairBufferedIndex =
+    toMigrationInclusive === undefined && (yield* needsBufferedNotificationIndex);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (
+    preview ||
+    repairBufferedIndex ||
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)
+  ) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
@@ -736,6 +741,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
+  const total = pending.length + Number(repairBufferedIndex);
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
@@ -747,7 +753,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     for (const [index, [id, name]] of pending.entries()) {
       const step = {
         current: index + 1,
-        total: pending.length,
+        total,
         ...(LONG_MIGRATION_IDS.has(id) || (index === 0 && prefetch) ? { long: true } : {}),
       };
       if (Option.isSome(progress)) {
@@ -757,32 +763,37 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
-            progress: `${index + 1} of ${pending.length}`,
+            progress: `${step.current} of ${step.total}`,
           }),
         );
       }
       if (index === 0 && prefetch) yield* prefetch;
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
+    if (repairBufferedIndex) {
+      const step = { current: total, total, long: true };
+      if (Option.isSome(progress)) yield* Ref.set(progress.value.current, step);
+      yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
+        Effect.annotateLogs({ index: bufferedNotificationIndex }),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DROP INDEX IF EXISTS ${sql(bufferedNotificationIndex)}`;
+          yield* sql`
+            CREATE INDEX ${sql(bufferedNotificationIndex)}
+            ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
+            WHERE ${sql.literal(BUFFERED_PROVIDER_NOTIFICATION_CONDITION)}
+          `;
+        }),
+      );
+    }
   }).pipe(
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  if (toMigrationInclusive === undefined && (yield* needsBufferedNotificationIndex)) {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        yield* sql`DROP INDEX IF EXISTS ${sql(bufferedNotificationIndex)}`;
-        yield* sql`
-          CREATE INDEX ${sql(bufferedNotificationIndex)}
-          ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
-          WHERE ${sql.literal(BUFFERED_PROVIDER_NOTIFICATION_CONDITION)}
-        `;
-      }),
-    );
-  }
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
-  yield* migrations.length === 0
+  yield* migrations.length === 0 && !repairBufferedIndex
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 

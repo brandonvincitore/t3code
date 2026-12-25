@@ -116,7 +116,7 @@ it.effect.each([false, true])(
           SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
         `;
         assert.deepEqual(
-          history.map((row) => [row.migration_id, row.name]),
+          history.map((row) => [row.migration_id, row.name] as const),
           migrationManifest,
         );
       }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
