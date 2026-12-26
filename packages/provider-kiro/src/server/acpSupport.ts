@@ -40,6 +40,44 @@ export const KIRO_APPROVE_FOR_ME_CONFIG_ID = "approveForMe";
 /** Kiro's model session option (`configId: "model"` in the V3 migration guide). */
 export const KIRO_MODEL_CONFIG_ID = "model";
 
+/** Kiro's `model` option once it advertises one. */
+export const findKiroModelOption = (
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+) =>
+  configOptions.find((option) => option.id === KIRO_MODEL_CONFIG_ID || option.category === "model");
+
+/**
+ * Kiro 2.31 fetches an Identity Center account's cloud config as a tool call
+ * of its own around session start (reported by @hstern), which can land inside
+ * the user's turn. Only the call carries this id; its updates name the call.
+ */
+const KIRO_CLOUD_CONFIG_TOOL_ID = "fetch_cloud_config";
+
+/** Drops Kiro's cloud-config tool call and every update that follows it. */
+export function makeKiroCloudConfigFilter() {
+  const running = new Set<string>();
+  return (notification: EffectAcpSchema.SessionNotification): boolean => {
+    const { update } = notification;
+    if (
+      update.sessionUpdate !== "tool_call" &&
+      update.sessionUpdate !== "tool_call_update" &&
+      update.sessionUpdate !== "tool_call_content_chunk"
+    ) {
+      return false;
+    }
+    const key = `${notification.sessionId}\n${update.toolCallId}`;
+    const kiro = update._meta?.kiro;
+    const toolId =
+      typeof kiro === "object" && kiro !== null && "toolId" in kiro ? kiro.toolId : null;
+    if (toolId === KIRO_CLOUD_CONFIG_TOOL_ID) running.add(key);
+    else if (!running.has(key)) return false;
+    if ("status" in update && (update.status === "completed" || update.status === "failed")) {
+      running.delete(key);
+    }
+    return true;
+  };
+}
+
 /**
  * Kiro's reasoning effort session option (`configId: "effortLevel"` in the V3
  * migration guide). Kiro advertises it only while a model with effort runs.

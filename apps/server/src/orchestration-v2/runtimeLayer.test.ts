@@ -4079,8 +4079,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
+    { name: "provisional", text: "prose", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "refines a provisional or voice-only title once its first turn completes ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4121,32 +4122,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make(`runtime-layer-voice-title-${name}-message`),
           threadId,
           messageId: MessageId.make(`runtime-layer-voice-title-${name}-message`),
-          titleSeed: "Voice",
-          ...(text === "blank"
-            ? { text: "" }
-            : {
-                text: formatComposerContextReference(chip),
-                context: {
-                  version: 1,
-                  records: [
-                    {
-                      ...chip,
-                      version: 1,
-                      attachmentId: recording.id,
-                      name: recording.name,
-                      mimeType: recording.mimeType,
-                      sizeBytes: recording.sizeBytes,
-                    },
-                  ],
-                },
-              }),
-          attachments: [recording],
+          titleSeed: text === "prose" ? "Fix this" : "Voice",
+          ...(text === "prose"
+            ? { text: "Fix this" }
+            : text === "blank"
+              ? { text: "" }
+              : {
+                  text: formatComposerContextReference(chip),
+                  context: {
+                    version: 1,
+                    records: [
+                      {
+                        ...chip,
+                        version: 1,
+                        attachmentId: recording.id,
+                        name: recording.name,
+                        mimeType: recording.mimeType,
+                        sizeBytes: recording.sizeBytes,
+                      },
+                    ],
+                  },
+                }),
+          attachments: text === "prose" ? [] : [recording],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
         const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
-        const requestId = `command:voice-thread-title:${run.id}`;
+        const requestId = `command:${text === "prose" ? "refine" : "voice"}-thread-title:${run.id}`;
         if (settled) {
           // The first try failed or kept the placeholder before the reply arrived.
           yield* orchestrator.dispatch({
@@ -4154,6 +4157,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             commandId: CommandId.make(`runtime-layer-voice-title-${name}-title-complete`),
             threadId,
             requestId: CommandId.make(`runtime-layer-voice-title-${name}-message`),
+            ...(text === "prose" ? { refineAfterMessageId: run.userMessageId } : {}),
           });
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.isNull(projection.thread.titleRegeneration);
@@ -4193,7 +4197,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
         assert.deepEqual(Option.getOrUndefined(effect)?.request, {
           type: "thread-title.generate",
-          kind: { type: "regenerate" },
+          kind: { type: "regenerate", automatic: true },
         });
       }),
   );

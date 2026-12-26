@@ -37,7 +37,7 @@ describe("Kiro titles", () => {
   });
 
   it.live(
-    "uses a tool-free temporary native session, parses output and deletes it even on invalid replies",
+    "prompts only the confirmed tool-free agent and priced model, and always deletes the session",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -52,8 +52,14 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 if (process.argv.includes('--list-models')) { console.log(${JSON.stringify(JSON.stringify({ models }))}); process.exit(0); }
 const record = value => appendFileSync(process.env.T3_TITLE_LOG, JSON.stringify(value)+'\\n');
+const update = (update,sessionId='title-session') => process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId,update}})+'\\n');
+const chunk = text => ({sessionUpdate:'agent_message_chunk',messageId:'reply',content:{type:'text',text}});
 const option = (id, value, options) => ({ type: 'select', id, name: id, currentValue: value, options: options.map(value => ({value,name:value})) });
-let configOptions = [option('mode','vibe',['vibe','t3-title']),option('model','auto',['auto','cheap'])];
+const config = process.env.T3_TITLE_CONFIG;
+const modelId = config === 'model-alias' ? 'modelId' : 'model';
+const model = (value, choices = ['auto','cheap']) => ({...option(modelId,value,choices), category:'model'});
+let configOptions = [{...option('mode','vibe',['vibe','t3-title']), category:'mode'}];
+if (config !== 'late-model') configOptions.push(model('auto',config === 'late-choices' || config === 'unlisted' ? ['auto'] : undefined));
 const collection = process.env.T3_TITLE_COLLECTION;
 if (collection !== 'absent') configOptions.push(option('contentCollection','enabled',collection === 'empty' ? [] : ['enabled','disabled']));
 createInterface({input:process.stdin}).on('line', line => {
@@ -63,41 +69,58 @@ createInterface({input:process.stdin}).on('line', line => {
  let result = {};
  if (method === 'initialize') result = {protocolVersion:1,agentCapabilities:{sessionCapabilities:{delete:{}},_meta:{kiro:{extensionMethods:['_kiro/memory/list']}}}};
  if (method === 'session/new') { record({agent:JSON.parse(readFileSync(process.env.KIRO_HOME+'/agents/t3-title.json','utf8')), env:{title:process.env.KIRO_DISABLE_SESSION_TITLE_LLM,fallback:process.env.KIRO_FEATURE_MODEL_FALLBACK_AVAILABILITY_ENABLED}}); result = {sessionId:'title-session',configOptions}; }
- if (method === 'session/set_config_option') { if (params.configId === 'model' && collection === 'withdrawn') configOptions = configOptions.filter(o=>o.id!=='contentCollection'); configOptions = configOptions.map(o=>o.id===params.configId?{...o,currentValue:params.value}:o); result={configOptions}; }
+ if (method === 'session/set_config_option') {
+  if (params.configId === 'model' && collection === 'withdrawn') configOptions = configOptions.filter(o=>o.id!=='contentCollection');
+  if (params.configId === 'contentCollection' && config === 'reset-model') configOptions = configOptions.map(o=>o.id==='model'?model('auto'):o);
+  if (config !== 'ignore-'+params.configId) configOptions = configOptions.map(o=>o.id===params.configId?{...o,currentValue:params.value}:o);
+  result={configOptions};
+ }
  if (method === 'session/prompt') {
-  process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'title-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:process.env.T3_TITLE_REPLY}}}})+'\\n');
+  if (config === 'cloud-config') update({sessionUpdate:'tool_call_update',toolCallId:'setup',status:'completed'});
+  if (config === 'real-tool') update({sessionUpdate:'tool_call_content_chunk',toolCallId:'other',content:{type:'content',content:{type:'text',text:'unrelated'}}});
+  if (config === 'whole-reply') {
+   update(chunk('{"title":"Discarded draft"}'));
+   update({sessionUpdate:'agent_message',messageId:'reply',content:[{type:'text',text:process.env.T3_TITLE_REPLY}]});
+  } else {
+   if (config === 'foreign-reply') update(chunk('{"title":"Sibling"}'),'a-different-session');
+   update(chunk(process.env.T3_TITLE_REPLY));
+  }
   result={stopReason:'end_turn'};
  }
+ if (method === 'session/new' && (config === 'cloud-config' || config === 'real-tool')) update({sessionUpdate:'tool_call',toolCallId:'setup',title:'Fetching cloud config',status:'in_progress',_meta:{kiro:{toolId:'fetch_cloud_config'}}});
+ if (method === 'session/new' && config === 'foreign-reply') update(chunk('{"title":"Before prompt"}'));
  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');
+ if (method === 'session/set_config_option' && params.configId === modelId && (config === 'late-model' || config === 'late-choices')) {
+  configOptions = [...configOptions.filter(o=>o.id!==modelId),model(params.value)];
+  update({sessionUpdate:'config_option_update',configOptions});
+ }
 });
 `,
         );
         yield* fs.chmod(binaryPath, 0o700);
         const settings = decodeSettings({ enabled: true, binaryPath });
+        const input = {
+          cwd: root,
+          message: "Fix login",
+          modelSelection: { instanceId: ProviderInstanceId.make("kiro"), model: "expensive" },
+        };
+        const titleReply = '{"title":"Fix login","needsRefinement":true}';
         const cases = [
+          { preference: "default", native: "supported", config: "cloud-config", reply: titleReply },
           {
             preference: "default",
             native: "supported",
-            reply: '{"title":"Fix login","needsRefinement":true}',
+            config: "foreign-reply",
+            reply: titleReply,
           },
-          { preference: "disabled", native: "supported", reply: "invalid" },
-          {
-            preference: "disabled",
-            native: "absent",
-            reply: '{"title":"Fix login","needsRefinement":true}',
-          },
-          {
-            preference: "disabled",
-            native: "empty",
-            reply: '{"title":"Fix login","needsRefinement":true}',
-          },
-          {
-            preference: "disabled",
-            native: "withdrawn",
-            reply: '{"title":"Fix login","needsRefinement":true}',
-          },
+          { preference: "default", native: "supported", config: "whole-reply", reply: titleReply },
+          { preference: "default", native: "supported", config: "model-alias", reply: titleReply },
+          { preference: "disabled", native: "supported", config: "late-model", reply: "invalid" },
+          { preference: "disabled", native: "absent", config: "late-choices", reply: titleReply },
+          { preference: "disabled", native: "empty", config: "late-model", reply: titleReply },
+          { preference: "disabled", native: "withdrawn", config: "late-model", reply: titleReply },
         ] as const;
-        for (const { preference, native, reply } of cases) {
+        for (const { preference, native, config, reply } of cases) {
           const service = yield* makeKiroTextGeneration(
             decodeSettings({ ...settings, contentCollection: preference }),
             {
@@ -106,13 +129,9 @@ createInterface({input:process.stdin}).on('line', line => {
               T3_TITLE_LOG: log,
               T3_TITLE_REPLY: reply,
               T3_TITLE_COLLECTION: native,
+              T3_TITLE_CONFIG: config,
             },
           );
-          const input = {
-            cwd: root,
-            message: "Fix login",
-            modelSelection: { instanceId: ProviderInstanceId.make("kiro"), model: "expensive" },
-          };
           if (reply === "invalid") yield* service.generateThreadTitle(input).pipe(Effect.flip);
           else
             assert.deepEqual(yield* service.generateThreadTitle(input), {
@@ -120,18 +139,26 @@ createInterface({input:process.stdin}).on('line', line => {
               needsRefinement: true,
             });
         }
+        const unsafeConfigurations = ["ignore-mode", "ignore-model", "reset-model", "unlisted"];
+        for (const config of unsafeConfigurations) {
+          const service = yield* makeKiroTextGeneration(
+            decodeSettings({ ...settings, contentCollection: "disabled" }),
+            {
+              ...process.env,
+              T3_TITLE_LOG: log,
+              T3_TITLE_REPLY: '{"title":"Unsafe fallback"}',
+              T3_TITLE_CONFIG: config,
+              T3_TITLE_COLLECTION: "supported",
+            },
+          );
+          yield* service.generateThreadTitle(input).pipe(Effect.flip);
+        }
         for (const key of ["ASBX_KIRO_MANDATORY_MCPS", "KIRO_MANDATORY_MCPS"]) {
           const mandatory = yield* makeKiroTextGeneration(settings, {
             ...process.env,
             [key]: "required",
           });
-          const rejected = yield* mandatory
-            .generateThreadTitle({
-              cwd: root,
-              message: "Fix login",
-              modelSelection: { instanceId: ProviderInstanceId.make("kiro"), model: "expensive" },
-            })
-            .pipe(Effect.flip);
+          const rejected = yield* mandatory.generateThreadTitle(input).pipe(Effect.flip);
           assert.equal(
             rejected.detail,
             "Kiro requires tools in this environment. Automatic titles are unavailable.",
@@ -142,7 +169,10 @@ createInterface({input:process.stdin}).on('line', line => {
           .split("\n")
           .map((line) => JSON.parse(line));
         for (const row of rows.filter((row) => row.method)) assert.equal(row.classifier, "off");
-        assert.equal(rows.filter((row) => row.method === "session/delete").length, cases.length);
+        assert.equal(
+          rows.filter((row) => row.method === "session/delete").length,
+          cases.length + unsafeConfigurations.length,
+        );
         assert.equal(rows.filter((row) => row.method === "session/prompt").length, cases.length);
         const prompts = rows.filter((row) => row.method === "session/prompt");
         for (const [index, entry] of cases.entries()) {
@@ -178,6 +208,13 @@ createInterface({input:process.stdin}).on('line', line => {
           assert.equal(yield* fs.exists(row.cwd), false);
           assert.equal(yield* fs.exists(row.home), false);
         }
+        const withTool = yield* makeKiroTextGeneration(settings, {
+          ...process.env,
+          T3_TITLE_LOG: log,
+          T3_TITLE_REPLY: titleReply,
+          T3_TITLE_CONFIG: "real-tool",
+        });
+        yield* withTool.generateThreadTitle(input).pipe(Effect.flip);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

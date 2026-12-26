@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import type { ThreadTitleGenerationKind } from "./EffectOutbox.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -42,6 +43,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
     readonly synchronize: (input: {
       readonly threadId: ThreadId;
       readonly title: string;
+      readonly manual?: boolean | undefined;
       readonly lastRegenerationRequestId?: CommandId | undefined;
       readonly updatedAt?: string | undefined;
       readonly providerThreadId: ProviderThreadId;
@@ -49,9 +51,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
     readonly execute: (input: {
       readonly threadId: ThreadId;
       readonly requestId: CommandId;
-      readonly kind:
-        | { readonly type: "initial"; readonly messageId: MessageId }
-        | { readonly type: "regenerate" };
+      readonly kind: ThreadTitleGenerationKind;
     }) => Effect.Effect<
       void,
       | OrchestratorV2Error
@@ -63,8 +63,12 @@ export class ThreadTitleRegenerationService extends Context.Service<
 >()("t3/orchestration-v2/ThreadTitleRegenerationService") {}
 
 type Outcome =
-  | { readonly status: "renamed"; readonly title: string }
-  | { readonly status: "unchanged" }
+  | {
+      readonly status: "renamed";
+      readonly title: string;
+      readonly refineAfterMessageId?: MessageId;
+    }
+  | { readonly status: "unchanged"; readonly refineAfterMessageId?: MessageId }
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
@@ -123,7 +127,7 @@ const make = Effect.gen(function* () {
       const runtime = yield* providerSessions.get(providerThread.providerSessionId);
       if (
         Option.isNone(runtime) ||
-        !runtime.value.syncGeneratedTitle ||
+        !runtime.value.syncThreadTitle ||
         runtime.value.instanceId !== providerThread.providerInstanceId
       )
         return;
@@ -148,16 +152,17 @@ const make = Effect.gen(function* () {
           current.thread.activeProviderThreadId === providerThread.id &&
           current.thread.providerInstanceId === providerThread.providerInstanceId &&
           current.thread.title === input.title &&
-          (current.thread.titleRenamed ?? current.thread.titleManuallySet) !== true &&
+          (current.thread.titleRenamed ?? current.thread.titleManuallySet ?? false) ===
+            (input.manual ?? false) &&
           current.thread.titleRegeneration == null &&
           sameGeneration &&
           bound?.providerSessionId === providerThread.providerSessionId &&
           bound?.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId
         );
       }).pipe(Effect.orElseSucceed(() => false));
-      if ((thread.titleRenamed ?? thread.titleManuallySet) !== true && !(yield* isCurrent)) return;
+      if (!(yield* isCurrent)) return;
       yield* runtime.value
-        .syncGeneratedTitle({ appThread: thread, providerThread, isCurrent })
+        .syncThreadTitle({ appThread: thread, providerThread, isCurrent })
         .pipe(
           Effect.tapError(() => Effect.logWarning("Failed to synchronize native title ownership")),
         );
@@ -178,6 +183,9 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
+        ...(input.outcome.status !== "failed" && input.outcome.refineAfterMessageId
+          ? { refineAfterMessageId: input.outcome.refineAfterMessageId }
+          : {}),
         ...(input.kind.type === "regenerate"
           ? {
               outcome: {
@@ -320,10 +328,20 @@ const make = Effect.gen(function* () {
         };
       }
       const generatedTitle = result.title.trim();
-      return generatedTitle === "New thread" ||
-        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
-        ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
+      const placeholder = /^(?:new (?:thread|session|chat)|untitled)$/iu.test(generatedTitle);
+      const unchanged = generatedTitle === projection.thread.title.trim();
+      // A specific short prompt can already be a good title. Only retry a bare echo
+      // when it still reads like a request without a subject.
+      const vagueEcho =
+        unchanged &&
+        /^(?:fix|check|explain|review|do|debug) (?:this|it|that)[.?!]?$/iu.test(generatedTitle);
+      const refinement =
+        input.kind.type === "initial" && (result.needsRefinement || placeholder || vagueEcho)
+          ? { refineAfterMessageId: input.kind.messageId }
+          : {};
+      return placeholder || unchanged
+        ? { status: "unchanged" as const, ...refinement }
+        : { status: "renamed" as const, title: generatedTitle, ...refinement };
     }).pipe(
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
@@ -332,7 +350,8 @@ const make = Effect.gen(function* () {
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
+        responseTimeout:
+          input.kind.type === "initial" || input.kind.automatic ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

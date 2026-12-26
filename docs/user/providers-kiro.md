@@ -80,11 +80,12 @@ older gaps. A synced snapshot does not guarantee that a later CLI change is alre
 
 ## Automatic titles
 
-Kiro can generate thread titles when selected for titles or when no other configured title
-provider is available. Each request chooses the lowest advertised credit multiplier among the
-signed-in account's explicit models. It skips generation when prices are unavailable or the
-environment requires mandatory tools. The title request has no tools, skills, hooks, or memory.
-Generated titles consume Kiro credits; fixture tests do not.
+The [text generation model](./text-generation.md) handles thread titles independently of
+your chat model. When the usual text providers are unavailable, a signed-in Kiro account can
+generate titles. Kiro chooses the explicit model with the lowest advertised credit multiplier.
+T3 skips the request if it cannot confirm the model or its price, or if the environment
+requires mandatory tools. Title requests use no tools, skills, hooks, or memory and consume
+Kiro credits. See [how T3 renames Kiro sessions](./kiro-refinement.md).
 
 ## Workflows
 
@@ -117,4 +118,4 @@ Switching out of Auto reopens the conversation with the classifier disabled. Kir
 
 ## Limitations
 
-- **Not supported**: T3 Code text generation (titles, commit messages, PR descriptions, branch names). Pick another provider for those in **Settings → Threads → Text generation model**.
+- Kiro only supports thread titles for background text generation. Choose another provider for commit messages, PR descriptions, and branch names in **Settings → Threads → Text generation model**.

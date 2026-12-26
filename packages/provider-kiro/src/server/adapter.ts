@@ -45,6 +45,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
+  findKiroModelOption,
   KIRO_AGENT_CONFIG_ID,
   KIRO_AUTOPILOT_CONFIG_ID,
   KIRO_APPROVE_FOR_ME_CONFIG_ID,
@@ -59,6 +60,7 @@ import {
   kiroAutopilotValue,
   kiroPermissionDisposition,
   makeKiroAcpRuntime,
+  makeKiroCloudConfigFilter,
 } from "./acpSupport.ts";
 import { kiroConfigModels, kiroModelCapabilities } from "./models.ts";
 import { makeKiroSecretStorage } from "./secretStorage.ts";
@@ -331,10 +333,6 @@ export interface KiroAdapterOptions {
   readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
 }
 
-/** Kiro's `model` option once it advertises one. */
-const findKiroModelOption = (configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>) =>
-  configOptions.find((option) => option.id === KIRO_MODEL_CONFIG_ID || option.category === "model");
-
 /**
  * Kiro selects models only through its `model` config option; "default" is
  * Kiro's own default. The write goes to `model` even before Kiro advertises it,
@@ -530,38 +528,6 @@ function isKiroPromptActivity(update: EffectAcpSchema.SessionUpdate): boolean {
 
 /** Past the 0-0.5 s window where TinBane saw cancels dropped, and the 1.5 s cancel they saw honored. */
 const KIRO_CANCEL_HOLD_BOUND = "2 seconds";
-
-/**
- * Kiro 2.31 fetches an Identity Center account's cloud config as a tool call
- * of its own around session start (reported by @hstern), which can land inside
- * the user's turn. Only the call carries this id; its updates name the call.
- */
-const KIRO_CLOUD_CONFIG_TOOL_ID = "fetch_cloud_config";
-
-/** Drops Kiro's cloud-config tool call and every update that follows it. */
-function makeKiroCloudConfigFilter() {
-  const running = new Set<string>();
-  return (notification: EffectAcpSchema.SessionNotification): boolean => {
-    const { update } = notification;
-    if (
-      update.sessionUpdate !== "tool_call" &&
-      update.sessionUpdate !== "tool_call_update" &&
-      update.sessionUpdate !== "tool_call_content_chunk"
-    ) {
-      return false;
-    }
-    const key = `${notification.sessionId}\n${update.toolCallId}`;
-    const kiro = update._meta?.kiro;
-    const toolId =
-      typeof kiro === "object" && kiro !== null && "toolId" in kiro ? kiro.toolId : null;
-    if (toolId === KIRO_CLOUD_CONFIG_TOOL_ID) running.add(key);
-    else if (!running.has(key)) return false;
-    if ("status" in update && (update.status === "completed" || update.status === "failed")) {
-      running.delete(key);
-    }
-    return true;
-  };
-}
 
 const KIRO_STEERING_NOTE = "[STEERING steer-";
 const decodeKiroSteeringInfo = Schema.decodeUnknownOption(
@@ -772,7 +738,7 @@ function makeKiroAcpAdapterFlavor(
     beforePrompt,
     capabilities: KiroProviderCapabilities,
     initializeThreadTitle: nativeTitles.initialize,
-    syncGeneratedTitle: nativeTitles.synchronize,
+    syncThreadTitle: nativeTitles.synchronize,
     observeThreadTitle: nativeTitles.observe,
     getModelContextWindow: kiroModelContextWindow,
     contextUsageFromSession: kiroContextUsageFromSession,

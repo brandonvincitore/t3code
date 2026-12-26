@@ -4,6 +4,13 @@ T3 Code uses an LLM for lightweight background text tasks: thread titles, branch
 
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 
+## Thread titles
+
+A new thread can show your first message while T3 generates a title. If the subject is still
+unclear, T3 can use the first reply to try once more. This sends conversation context to the
+title provider and can use additional credits. Renaming the thread yourself takes priority
+over a pending title. For an existing thread, use **Regenerate title** to request a new one.
+
 ## Add a text generator
 
 Open **Settings → Providers → Text generators → Add generator** (**Add text generator** on mobile; stored per environment; API keys support [Secrets](./secrets.md)):

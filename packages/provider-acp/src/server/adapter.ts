@@ -13,6 +13,7 @@ import type {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PendingBackgroundTask,
@@ -651,9 +652,9 @@ export interface AcpAdapterFlavor {
     readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
     readonly observedTitle: string | null | undefined;
   }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  readonly syncGeneratedTitle?: (
+  readonly syncThreadTitle?: (
     input: Parameters<
-      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["syncGeneratedTitle"]>
+      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["syncThreadTitle"]>
     >[0] & {
       readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
       readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
@@ -3024,6 +3025,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
         const sessionScope = yield* Effect.scope;
         let initialThreadTitlePending = false;
+        let loadedTitlePending: string | undefined;
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -3411,6 +3413,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           nativeWakeTurns.length = 0;
           agentRequests.clear();
           nativeChildren.clear();
+          loadedTitlePending = undefined;
           yield* Ref.set(activeSessionSetup, setup);
           const generation = yield* Ref.get(runtimeCallbackGeneration);
           for (const previousGeneration of sessionStartedHandlers.keys()) {
@@ -3443,6 +3446,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(activeSelection, null);
           yield* Ref.set(activeSessionId, setup.sessionId);
           yield* setActiveSessionSetup(setup);
+          if (flavor.syncThreadTitle) loadedTitlePending = setup.sessionId;
           if (flavor.contextUsageFromSession === undefined) return;
           yield* Ref.set(pendingLoadedSession, {
             setup,
@@ -13894,6 +13898,76 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         };
 
+        const syncThreadTitleUnlocked = Effect.fn("AcpAdapter.syncThreadTitle")(function* (
+          providerThread: OrchestrationV2ProviderThread,
+          readThread: Effect.Effect<OrchestrationV2AppThread | undefined>,
+        ) {
+          const titleRuntime = runtime;
+          const generation = yield* Ref.get(runtimeCallbackGeneration);
+          const session = yield* Ref.get(activeSessionSetup);
+          const nativeId = providerThread.nativeThreadRef?.nativeId;
+          if (
+            !session ||
+            !nativeId ||
+            session.sessionId !== nativeId ||
+            providerThread.providerSessionId !== input.providerSessionId ||
+            providerThread.providerInstanceId !== options.instanceId ||
+            providerThread.appThreadId !== input.threadId ||
+            providerThread.ownerNodeId !== null ||
+            providerThread.forkedFrom !== null
+          )
+            return;
+          const readCurrent = Effect.gen(function* () {
+            const thread = yield* readThread;
+            if (
+              thread?.id === input.threadId &&
+              thread.activeProviderThreadId === providerThread.id &&
+              thread.providerInstanceId === options.instanceId &&
+              thread.archivedAt === null &&
+              thread.deletedAt === null &&
+              thread.titleRegeneration == null &&
+              thread.forkedFrom === null &&
+              thread.lineage.parentThreadId === null &&
+              !isDelegatedAppThread(thread) &&
+              runtime === titleRuntime &&
+              generation === (yield* Ref.get(runtimeCallbackGeneration)) &&
+              !(yield* Ref.get(runtimeRestartRequired)) &&
+              (yield* Ref.get(activeSessionSetup))?.sessionId === nativeId &&
+              (yield* Ref.get(activeSessionId)) === nativeId
+            )
+              return thread;
+          });
+          const appThread = yield* readCurrent;
+          if (!appThread) return;
+          yield* (
+            flavor.syncThreadTitle?.({
+              appThread,
+              providerThread,
+              runtime: titleRuntime,
+              session,
+              isCurrent: readCurrent.pipe(
+                Effect.map(
+                  (current) =>
+                    current?.title === appThread.title &&
+                    current.titleRenamed === appThread.titleRenamed &&
+                    current.titleManuallySet === appThread.titleManuallySet &&
+                    current.lastTitleRegeneration?.requestId ===
+                      appThread.lastTitleRegeneration?.requestId,
+                ),
+              ),
+            }) ?? Effect.void
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "Failed to persist native title ownership",
+                  cause,
+                }),
+            ),
+          );
+        });
+
         const startTurnUnlocked = Effect.fn("AcpAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
             const existing = yield* Ref.get(activeTurn);
@@ -14024,6 +14098,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (cause) =>
                       new ProviderAdapter.ProviderAdapterTurnPreparationError({ driver, cause }),
                   ),
+                );
+              }
+            } else if (loadedTitlePending === requestedSessionId) {
+              loadedTitlePending = undefined;
+              // A rename queued while the provider was stopped had no runtime to deliver it to.
+              if (turnInput.readThreadForTitleSync) {
+                yield* syncThreadTitleUnlocked(
+                  turnInput.providerThread,
+                  turnInput.readThreadForTitleSync,
+                ).pipe(
+                  Effect.tapError(() =>
+                    Effect.logWarning("Failed to synchronize a resumed session title"),
+                  ),
+                  Effect.ignore,
                 );
               }
             }
@@ -15071,69 +15159,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           canResumeAfterRestart: canLoadSession || canResumeSession,
           ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
-          ...(flavor.syncGeneratedTitle === undefined
+          ...(flavor.syncThreadTitle === undefined
             ? {}
             : {
-                syncGeneratedTitle: Effect.fn("AcpAdapter.syncGeneratedTitle")(
-                  function* (titleInput) {
-                    yield* runtimeTransitionPermit.withPermit(
-                      Effect.gen(function* () {
-                        const titleRuntime = runtime;
-                        const generation = yield* Ref.get(runtimeCallbackGeneration);
-                        const session = yield* Ref.get(activeSessionSetup);
-                        const nativeId = titleInput.providerThread.nativeThreadRef?.nativeId;
-                        if (
-                          !session ||
-                          !nativeId ||
-                          session.sessionId !== nativeId ||
-                          titleInput.providerThread.providerSessionId !== input.providerSessionId ||
-                          titleInput.providerThread.providerInstanceId !== options.instanceId ||
-                          titleInput.providerThread.appThreadId !== titleInput.appThread.id ||
-                          titleInput.appThread.id !== input.threadId ||
-                          titleInput.providerThread.ownerNodeId !== null ||
-                          titleInput.providerThread.forkedFrom !== null ||
-                          titleInput.appThread.forkedFrom !== null ||
-                          titleInput.appThread.lineage.parentThreadId !== null ||
-                          isDelegatedAppThread(titleInput.appThread)
-                        )
-                          return;
-                        const isCurrent = Effect.gen(function* () {
-                          return (
-                            runtime === titleRuntime &&
-                            generation === (yield* Ref.get(runtimeCallbackGeneration)) &&
-                            !(yield* Ref.get(runtimeRestartRequired)) &&
-                            (yield* Ref.get(activeSessionSetup))?.sessionId === nativeId &&
-                            (yield* Ref.get(activeSessionId)) === nativeId &&
-                            (yield* titleInput.isCurrent)
-                          );
-                        });
-                        if (
-                          (titleInput.appThread.titleRenamed ??
-                            titleInput.appThread.titleManuallySet) !== true &&
-                          !(yield* isCurrent)
-                        )
-                          return;
-                        yield* (
-                          flavor.syncGeneratedTitle?.({
-                            ...titleInput,
-                            runtime: titleRuntime,
-                            session,
-                            isCurrent,
-                          }) ?? Effect.void
-                        ).pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderAdapter.ProviderAdapterProtocolError({
-                                driver,
-                                detail: "Failed to persist native title ownership",
-                                cause,
-                              }),
-                          ),
-                        );
-                      }),
-                    );
-                  },
-                ),
+                syncThreadTitle: ({ providerThread, appThread, isCurrent }) =>
+                  runtimeTransitionPermit.withPermit(
+                    syncThreadTitleUnlocked(
+                      providerThread,
+                      isCurrent.pipe(Effect.map((current) => (current ? appThread : undefined))),
+                    ),
+                  ),
               }),
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
           ...(flavor.postSettleCommandHold === undefined
@@ -15207,10 +15242,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const contextUsage =
                     (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ?? null;
+                  // Session updates can arrive before the first turn installs its reserved row.
+                  const existing = threadInput.existingProviderThread;
+                  const reserved =
+                    existing?.nativeThreadRef === null &&
+                    existing.appThreadId === threadInput.threadId &&
+                    existing.driver === driver &&
+                    existing.providerInstanceId === options.instanceId &&
+                    existing.ownerNodeId === null;
                   const providerThread =
-                    threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
-                      : { ...created, contextUsage };
+                    threadInput.forceNewNativeThread && existing
+                      ? { ...created, id: existing.id }
+                      : { ...created, id: reserved ? existing.id : created.id, contextUsage };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),
                   );

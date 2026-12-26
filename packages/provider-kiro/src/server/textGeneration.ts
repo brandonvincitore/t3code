@@ -1,4 +1,5 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { sessionConfigOptionSupportsValue } from "@t3tools/provider-acp/server/sessionConfig";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as Operations from "@t3tools/provider-core/server/textGenerationOperations";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -13,10 +14,18 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { kiroContentCollectionConfig, makeKiroAcpRuntime } from "./acpSupport.ts";
+import {
+  findKiroModelOption,
+  KIRO_AGENT_CONFIG_ID,
+  KIRO_MODEL_CONFIG_ID,
+  kiroContentCollectionConfig,
+  makeKiroAcpRuntime,
+  makeKiroCloudConfigFilter,
+} from "./acpSupport.ts";
 import type { KiroSettings } from "../settings.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
+const TITLE_AGENT = "t3-title";
 
 const encodeTitleAgent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeModels = Schema.decodeUnknownOption(
@@ -98,9 +107,9 @@ export const makeKiroTextGeneration = Effect.fn("KiroTextGeneration.make")(funct
       yield* fs.makeDirectory(path.join(config, "agents"), { recursive: true });
       yield* fs.makeDirectory(cwd);
       yield* fs.writeFileString(
-        path.join(config, "agents", "t3-title.json"),
+        path.join(config, "agents", `${TITLE_AGENT}.json`),
         yield* encodeTitleAgent({
-          name: "t3-title",
+          name: TITLE_AGENT,
           tools: [],
           resources: [],
           hooks: [],
@@ -110,7 +119,9 @@ export const makeKiroTextGeneration = Effect.fn("KiroTextGeneration.make")(funct
           model,
         }),
       );
-      let text = "";
+      const isCloudConfig = makeKiroCloudConfigFilter();
+      const messages = new Map<string | undefined, string>();
+      let promptSessionId: string | undefined;
       let outputSize = 0;
       let violation = false;
       const runtime = yield* makeKiroAcpRuntime({
@@ -130,19 +141,40 @@ export const makeKiroTextGeneration = Effect.fn("KiroTextGeneration.make")(funct
         transformSessionUpdate: (notification) => {
           const update = notification.update;
           if (
-            update.sessionUpdate === "agent_message_chunk" ||
-            update.sessionUpdate === "agent_thought_chunk"
-          ) {
-            if (update.content.type === "text") {
-              outputSize += update.content.text.length;
-              if (outputSize > 8_192) violation = true;
-              else if (update.sessionUpdate === "agent_message_chunk") text += update.content.text;
-            }
-          } else if (
             update.sessionUpdate === "tool_call" ||
-            update.sessionUpdate === "tool_call_update"
-          )
-            violation = true;
+            update.sessionUpdate === "tool_call_update" ||
+            update.sessionUpdate === "tool_call_content_chunk"
+          ) {
+            if (!isCloudConfig(notification)) violation = true;
+          } else if (
+            notification.sessionId === promptSessionId &&
+            (update.sessionUpdate === "agent_message_chunk" ||
+              update.sessionUpdate === "agent_thought_chunk" ||
+              update.sessionUpdate === "agent_message" ||
+              update.sessionUpdate === "agent_thought")
+          ) {
+            const id = update.messageId ?? undefined;
+            if (update.sessionUpdate === "agent_message" && update.content !== undefined)
+              messages.delete(id);
+            const blocks =
+              update.sessionUpdate === "agent_message_chunk" ||
+              update.sessionUpdate === "agent_thought_chunk"
+                ? [update.content]
+                : (update.content ?? []);
+            for (const block of blocks) {
+              if (block.type !== "text" || !block.text) continue;
+              outputSize += block.text.length;
+              if (outputSize > 8_192) {
+                violation = true;
+                break;
+              }
+              if (
+                update.sessionUpdate === "agent_message_chunk" ||
+                update.sessionUpdate === "agent_message"
+              )
+                messages.set(id, (messages.get(id) ?? "") + block.text);
+            }
+          }
           if (violation) throw fail("Kiro title generation exceeded its output or tool limits.");
           return notification;
         },
@@ -162,17 +194,48 @@ export const makeKiroTextGeneration = Effect.fn("KiroTextGeneration.make")(funct
       yield* Effect.addFinalizer(() =>
         runtime.deleteSession(started.sessionId).pipe(Effect.timeout("5 seconds"), Effect.ignore),
       );
-      yield* runtime.setMode("t3-title");
-      yield* runtime.setModel(model);
-      for (const { id, value } of kiroContentCollectionConfig(
-        settings,
-        yield* runtime.getConfigOptions,
-      ))
+      yield* runtime.setMode(TITLE_AGENT);
+      const modelOption = findKiroModelOption(yield* runtime.getConfigOptions);
+      yield* runtime.setConfigOption(modelOption?.id ?? KIRO_MODEL_CONFIG_ID, model, {
+        allowUnlistedValue: true,
+      });
+      // Kiro can acknowledge a write before advertising the active model and its choices.
+      const confirmed = yield* runtime.configOptionChanges.pipe(
+        Stream.map((options) => {
+          const agent = options.find((option) => option.id === KIRO_AGENT_CONFIG_ID);
+          const active = findKiroModelOption(options);
+          if (
+            agent?.currentValue !== TITLE_AGENT ||
+            active?.currentValue !== model ||
+            !sessionConfigOptionSupportsValue(agent, TITLE_AGENT) ||
+            !sessionConfigOptionSupportsValue(active, model)
+          )
+            return;
+          return {
+            options,
+            required: [
+              { id: agent.id, value: TITLE_AGENT },
+              { id: active.id, value: model },
+            ],
+          };
+        }),
+        Stream.filter((config) => config !== undefined),
+        Stream.runHead,
+        Effect.timeoutOption("2 seconds"),
+        Effect.map(Option.flatten),
+      );
+      if (Option.isNone(confirmed))
+        return yield* fail("Kiro did not confirm the title agent and model.");
+      for (const { id, value } of kiroContentCollectionConfig(settings, confirmed.value.options))
         yield* runtime.setConfigOption(id, value);
-      const reply = yield* runtime.prompt({ prompt: [{ type: "text", text: input.prompt }] });
+      promptSessionId = started.sessionId;
+      const reply = yield* runtime.prompt(
+        { prompt: [{ type: "text", text: input.prompt }] },
+        { admission: { sessionId: started.sessionId, configOptions: confirmed.value.required } },
+      );
       if (reply.stopReason !== "end_turn" || violation)
         return yield* fail("Kiro title generation did not complete.");
-      return yield* Operations.decodeJsonReply(input, "Kiro", text);
+      return yield* Operations.decodeJsonReply(input, "Kiro", [...messages.values()].join("\n"));
     },
     (effect, input) =>
       effect.pipe(

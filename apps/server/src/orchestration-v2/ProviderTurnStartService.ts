@@ -560,6 +560,32 @@ export const layer: Layer.Layer<
                 }).pipe(Effect.as(0)),
               ),
             ),
+        readThreadForTitleSync: Effect.fn("ProviderTurnStartService.readThreadForTitleSync")(
+          function* (session: ProviderAdapter.ProviderAdapterSessionRuntime, nativeId: string) {
+            const { thread, providerThreads, runs } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["providerThreads", "runs"],
+              { providerThreadIds: [input.providerThreadId], runIds: [input.runId] },
+            );
+            const [bound] = providerThreads;
+            if (
+              runs[0]?.activeAttemptId !== input.attemptId ||
+              runs[0].status !== "running" ||
+              bound?.providerSessionId !== session.providerSessionId ||
+              bound.providerInstanceId !== session.instanceId ||
+              bound.appThreadId !== input.threadId ||
+              bound.ownerNodeId !== null ||
+              bound.forkedFrom !== null ||
+              bound.nativeThreadRef?.nativeId !== nativeId
+            )
+              return;
+            const active = yield* providerSessions.get(session.providerSessionId, {
+              touchActivity: false,
+            });
+            if (Option.isSome(active) && active.value === session) return thread;
+          },
+          Effect.orElseSucceed(() => undefined),
+        ),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
         hasUnpairedRunInterruptRequest: () =>
@@ -3933,6 +3959,14 @@ export const layer: Layer.Layer<
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
+        ...(session.syncThreadTitle && runningProviderThread.nativeThreadRef?.nativeId
+          ? {
+              readThreadForTitleSync: runControls.readThreadForTitleSync(
+                session,
+                runningProviderThread.nativeThreadRef.nativeId,
+              ),
+            }
+          : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,

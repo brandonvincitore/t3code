@@ -932,9 +932,7 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
-  kind:
-    | { readonly type: "initial"; readonly messageId: MessageId }
-    | { readonly type: "regenerate" },
+  kind: EffectOutbox.ThreadTitleGenerationKind,
 ): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${commandId}:thread-title.generate`,
@@ -943,6 +941,9 @@ function pendingThreadTitleGenerationEffect(
     request: { type: "thread-title.generate", kind },
   };
 }
+
+const refinementRequestId = (runId: RunId) =>
+  CommandId.make(`command:refine-thread-title:${runId}`);
 
 function hasManualThreadTitle(thread: OrchestrationV2AppThread): boolean {
   if ((thread.titleRenamed ?? thread.titleManuallySet) === true) return true;
@@ -4243,26 +4244,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
-  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
-  const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
-    threadId: ThreadId,
-    run: OrchestrationV2Run,
-  ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
-    const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
-    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
-    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
-    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    });
-    const message = messages[0];
+  function isVoiceOnlyMessage(message: OrchestrationV2ConversationMessage | undefined) {
     if (
       message === undefined ||
       message.attachments.length === 0 ||
       !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
     )
-      return;
+      return false;
     // The composer puts an inline chip for each recording in the text; only those count as empty.
     const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
     const voiceChips = new Set(
@@ -4275,13 +4263,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const prose = replaceComposerContextReferences(message.text, (reference) =>
       reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
     ).trim();
-    if (
-      (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: title generation settled the seed; a pending request: one is on its way.
-      // Anything else was chosen by the user or a launch and stays.
-      !(thread.titleRenamed === false || thread.titleRegeneration != null)
-    )
+    return prose.length === 0 || isAttachmentOnlyBootstrapPrompt(prose);
+  }
+
+  // A recording or an unresolved prompt may only reveal its subject in the first reply.
+  const refineThreadTitle = Effect.fn("Orchestrator.refineThreadTitle")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    const thread = yield* projectionStore.getThread(threadId);
+    if (thread.deletedAt !== null || thread.archivedAt !== null || hasManualThreadTitle(thread))
       return;
+    const provisional = thread.titleRefinementMessageId === run.userMessageId;
+    if (provisional && thread.titleRegeneration != null) return;
+    if (!provisional) {
+      if (run.status !== "completed" || run.ordinal !== 1 || thread.lastTitleRegeneration != null)
+        return;
+      const pending = thread.titleRegeneration;
+      if (!pending && thread.titleRenamed !== false) return;
+      const message = yield* projectionStore.getRunMessage(threadId, run.id);
+      if (!isVoiceOnlyMessage(message)) return;
+      if (pending) {
+        const job = Option.getOrUndefined(
+          yield* effectOutbox.get(`effect:${pending.requestId}:thread-title.generate`),
+        );
+        if (job?.request.type !== "thread-title.generate" || job.request.kind.type !== "initial")
+          return;
+      }
+    }
+    const commandId = provisional
+      ? refinementRequestId(run.id)
+      : CommandId.make(`command:voice-thread-title:${run.id}`);
+    const effect =
+      run.status === "completed"
+        ? pendingThreadTitleGenerationEffect(commandId, threadId, {
+            type: "regenerate",
+            automatic: true,
+          })
+        : undefined;
+    if (effect && Option.isSome(yield* effectOutbox.get(effect.id))) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -4292,12 +4312,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...thread,
-            titleRegeneration: { requestId: commandId, startedAt: now },
+            titleRegeneration: effect ? { requestId: commandId, startedAt: now } : null,
+            titleRefinementMessageId: effect ? run.userMessageId : undefined,
             updatedAt: now,
           },
         },
       ],
-      [effect],
+      effect ? [effect] : [],
     );
   });
 
@@ -6253,6 +6274,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    // The reply can also arrive before the initial title finishes. Both paths hold the thread lock.
+    let refineNow: CommandId | undefined;
+    let refineAfter: MessageId | undefined;
+    if (
+      command.type === "thread.title.regeneration.complete" &&
+      thread.titleRegeneration?.requestId === command.requestId &&
+      command.refineAfterMessageId !== undefined
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runForMessageId: command.refineAfterMessageId,
+        })
+        .pipe(mapDispatchError(command));
+      const first = runs[0];
+      if (
+        !first ||
+        first.status === "completed" ||
+        delegatedTaskTerminalStatus(first.status) === null
+      ) {
+        refineAfter = command.refineAfterMessageId;
+      }
+      if (first?.status === "completed") {
+        refineNow = refinementRequestId(first.id);
+        const job = pendingThreadTitleGenerationEffect(refineNow, thread.id, {
+          type: "regenerate",
+          automatic: true,
+        });
+        yield* Ref.update(effects, (existing) => [...existing, job]);
+      }
+    }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6260,6 +6311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             archivedAt: now,
             titleRegeneration: null,
+            titleRefinementMessageId: undefined,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
@@ -6496,9 +6548,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {
                   titleRegeneration: { requestId: command.commandId, startedAt: now },
                   titleRenamed: false,
+                  titleRefinementMessageId: undefined,
                 }
               : command.regenerateTitle === false || command.title !== undefined
-                ? { titleRegeneration: null, titleRenamed: true }
+                ? {
+                    titleRegeneration: null,
+                    titleRenamed: true,
+                    titleRefinementMessageId: undefined,
+                  }
                 : {}),
             updatedAt: now,
           };
@@ -6843,7 +6900,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         completedAt: now,
                       },
                     }),
-                titleRegeneration: null,
+                titleRegeneration: refineNow ? { requestId: refineNow, startedAt: now } : null,
+                titleRefinementMessageId: refineAfter,
                 updatedAt: now,
               }
             : thread;
@@ -6972,12 +7030,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
     const titleProviderThreadId = updatedThread.activeProviderThreadId;
-    if (
-      command.type === "thread.title.regeneration.complete" &&
-      thread.titleRegeneration?.requestId === command.requestId &&
+    const manualRename =
+      command.type === "thread.metadata.update" &&
       command.title !== undefined &&
-      (updatedThread.titleRenamed ?? updatedThread.titleManuallySet) !== true &&
-      titleProviderThreadId !== null
+      (updatedThread.title !== thread.title || !hasManualThreadTitle(thread));
+    if (
+      titleProviderThreadId !== null &&
+      updatedThread.titleRegeneration == null &&
+      (manualRename ||
+        (command.type === "thread.title.regeneration.complete" &&
+          thread.titleRegeneration?.requestId === command.requestId &&
+          (command.title !== undefined || thread.titleRefinementMessageId !== undefined)))
     ) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
@@ -6987,6 +7050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           request: {
             type: "thread-title.sync" as const,
+            ...(manualRename ? { manual: true } : {}),
             title: updatedThread.title,
             lastRegenerationRequestId: updatedThread.lastTitleRegeneration?.requestId,
             providerThreadId: titleProviderThreadId,
@@ -20934,9 +20998,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
-        yield* threadDispatch.withLock(threadId, retitleVoiceThread(threadId, run)).pipe(
+        yield* threadDispatch.withLock(threadId, refineThreadTitle(threadId, run)).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to retitle a voice thread", {
+            Effect.logWarning("Failed to refine a thread title", {
               threadId,
               runId: run.id,
               cause,

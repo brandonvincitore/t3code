@@ -42,18 +42,18 @@ not copy or synchronize them. Native Kiro sessions on the server can be imported
 Settings → Providers → Kiro → Sessions for a selected project. Imported conversations retain
 their existing T3 owner when one exists.
 
-New local Kiro conversations receive a meaningful existing T3 title before the first message
-runs when the CLI advertises native renaming. Normal first-message title seeds are available
-immediately; this does not wait for or call a title model. If no meaningful T3 title is available,
-native naming is skipped. Provider-facing handoff or setup text is never used as a title. Existing native names and unclaimed imported or resumed conversations are left alone.
-Later successful T3-generated titles can follow into the original live Kiro session after a
-confirmed initial T3 write and a fresh matching native metadata check. Manual T3 names pause
-forwarding. Explicit regeneration may resume it while the original Kiro title still matches the
-last T3 write. A detected native title change permanently stops automatic forwarding;
-regenerating the T3 title does not reclaim native ownership. Missing metadata or an unavailable runtime skips
-the update without opening a session or affecting your message. The persisted metadata check
-cannot detect an unpersisted native edit, a simultaneous CLI rename, or a same-title rename
-between checks; those edits can still race with a T3 write.
+On a new local Kiro conversation, T3 can set an initial name from your chosen title or first
+message as soon as the CLI supports renaming. This step uses no model credits. T3 skips
+existing native names, setup and handoff text, and conversations without a meaningful title.
+
+After Kiro confirms that first rename, generated titles and manual T3 renames can follow it.
+If the session is closed, T3 checks again the next time you send a message after reloading it.
+T3 only updates a verified local conversation whose saved name still matches its last write.
+Imported conversations, forks, and delegated sessions keep their own names.
+
+Renaming directly in Kiro leaves the T3 title alone. Once T3 detects a different native name,
+it stops forwarding titles to that conversation, even if you regenerate the T3 title. An
+unsaved or simultaneous edit in the CLI can still race with a T3 rename.
 
 ## Connect an organization's Kiro account
 

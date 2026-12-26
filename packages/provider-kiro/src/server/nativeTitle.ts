@@ -433,11 +433,7 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
             return true;
           }),
         });
-        if (
-          !title ||
-          (input.turn.appThread.titleRenamed ?? input.turn.appThread.titleManuallySet) === true
-        )
-          return;
+        if (!title) return;
         const source = yield* readRecord(input.runtime, input.session.sessionId);
         if (!source || source.record.title !== title) return;
         yield* writeOwned(filePath, owner, {
@@ -464,13 +460,12 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
       ),
     );
   });
-  const synchronize: NonNullable<AcpAdapterFlavor["syncGeneratedTitle"]> = Effect.fn(
+  const synchronize: NonNullable<AcpAdapterFlavor["syncThreadTitle"]> = Effect.fn(
     "KiroNativeTitles.synchronize",
   )(function* (input) {
     const owner = ownerFor(input.runtime, input.providerThread);
     yield* lock.withPermit(
       Effect.gen(function* () {
-        if ((input.appThread.titleRenamed ?? input.appThread.titleManuallySet) === true) return;
         const filePath = yield* location(input.appThread, input.providerThread);
         if (owner.retired) return yield* retire(filePath, owner);
         const receipt = yield* readReceipt(filePath);
@@ -510,8 +505,9 @@ export const makeKiroNativeTitles = Effect.fn("KiroNativeTitles.make")(function*
           Option.getOrUndefined(decodeRenamed(result.value))?.success !== true
         )
           return;
-        if (!(yield* input.isCurrent) || runtimes.get(input.runtime)?.closed !== false)
-          return yield* retire(filePath, owner);
+        // A newer T3 edit can be queued while Kiro acknowledges this write. Its
+        // receipt must describe what Kiro saved, even if T3 has moved on.
+        if (runtimes.get(input.runtime)?.closed !== false) return yield* retire(filePath, owner);
         yield* writeOwned(filePath, owner, { ...receipt, title });
       }).pipe(
         Effect.mapError((cause) =>

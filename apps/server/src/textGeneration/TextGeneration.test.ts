@@ -25,6 +25,7 @@ import * as Calls from "../../testkit/story/Calls.ts";
 import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -67,13 +68,17 @@ const makeRecordingTextGeneration = (
   );
 };
 
-const layerProviderInstanceRegistry = (instances: ReadonlyArray<ProviderInstance>) =>
+const layerProviderInstanceRegistry = (
+  instances: ReadonlyArray<ProviderInstance>,
+  unavailable: ReadonlyArray<ServerProvider> = [],
+) =>
   Layer.effect(
     ProviderInstanceRegistry.ProviderInstanceRegistry,
     Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
       ProviderInstanceRegistry.ProviderInstanceRegistry.of({
         ...empty,
         listInstances: Effect.succeed(instances),
+        listUnavailable: Effect.succeed(unavailable),
         getInstance: (id) =>
           Effect.succeed(instances.find((instance) => instance.instanceId === id)),
       }),
@@ -97,7 +102,13 @@ const layerEmptySourceControlRegistry = Layer.effect(
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
+  "signed out with warning",
+  "unavailable",
+  "unavailable, Kiro blocked by policy",
+  "unavailable, Kiro sign-in unconfirmed",
+  "unregistered",
   "exhausted",
+  "exhausted with configured agent and Kiro",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -107,7 +118,12 @@ const PREFLIGHT_PRIMARY_STATES = [
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
-    const fallback = ProviderInstanceId.make("claude_work");
+    const offline = primaryState.startsWith("unavailable");
+    const unconfirmed = primaryState === "unavailable, Kiro sign-in unconfirmed";
+    const titleOnly =
+      primaryState === "signed out with warning" || offline || primaryState === "unregistered";
+    const fallback = ProviderInstanceId.make(titleOnly ? "kiro_work" : "claude_work");
+    const fallbackDriver = ProviderDriverKind.make(titleOnly ? "kiro" : "claudeAgent");
     const projectId = ProjectId.make("project-a");
     const selection = {
       instanceId: primary,
@@ -120,8 +136,25 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+    const live = offline || primaryState === "unregistered" ? [fallback] : [primary, fallback];
+    if (primaryState === "exhausted with configured agent and Kiro")
+      live.push(ProviderInstanceId.make("kiro"));
+    const unavailable = offline
+      ? [
+          yield* buildUnavailableProviderSnapshot({
+            instanceId: primary,
+            driverKind: "codex",
+            reason: "Unavailable",
+          }),
+        ]
+      : [];
+    const instances: ProviderInstance[] = live.map((instanceId) => {
+      const driver =
+        instanceId === primary
+          ? ProviderDriverKind.make("codex")
+          : instanceId === "kiro"
+            ? ProviderDriverKind.make("kiro")
+            : fallbackDriver;
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -134,6 +167,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         models: [],
         slashCommands: [],
         skills: [],
+        ...(driver === "kiro"
+          ? { supportsTextGeneration: false, supportsThreadTitleGeneration: true }
+          : {}),
+        ...(unconfirmed && driver === "kiro"
+          ? { status: "warning", auth: { status: "unknown" } }
+          : {}),
+        ...(primaryState === "signed out with warning" && instanceId === primary
+          ? { status: "warning", auth: { status: "unauthenticated" } }
+          : {}),
         ...(primaryState === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
@@ -157,7 +199,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -180,26 +222,45 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       };
     });
-    const settingsLayer = ServerSettings.layerTest({
-      providerInstances: {
-        [fallback]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          config: { customModels: [threadDefault.model] },
+    const blocked = primaryState === "unavailable, Kiro blocked by policy";
+    const settingsLayer = ServerSettings.layerTest(
+      {
+        providerInstances: {
+          ...(primaryState === "exhausted with configured agent and Kiro"
+            ? { kiro: { driver: ProviderDriverKind.make("kiro"), enabled: true, config: {} } }
+            : {}),
+          [fallback]: {
+            driver: fallbackDriver,
+            enabled: true,
+            config: titleOnly ? {} : { customModels: [threadDefault.model] },
+          },
         },
+        defaultModelSelection: threadDefault,
+        ...(primaryState === "disabled, fallback disabled for project"
+          ? {
+              projectSettingsOverrides: {
+                [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+              },
+            }
+          : {}),
       },
-      defaultModelSelection: threadDefault,
-      ...(primaryState === "disabled, fallback disabled for project"
+      blocked
         ? {
-            projectSettingsOverrides: {
-              [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: {
+              providers: {
+                allowedDrivers: [ProviderDriverKind.make("codex")],
+                lockedInstanceFields: {},
+              },
             },
           }
-        : {}),
-    });
+        : undefined,
+    );
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          layerProviderInstanceRegistry(instances),
+          layerProviderInstanceRegistry(instances, unavailable),
           TextGenerators.layer.pipe(
             Layer.provide(
               Layer.succeed(
@@ -227,7 +288,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (
+      primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "unregistered" ||
+      blocked ||
+      unconfirmed
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
@@ -242,7 +308,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               model:
                 DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
             }
-          : threadDefault,
+          : titleOnly
+            ? { instanceId: fallback, model: "default" }
+            : threadDefault,
     ]);
   }),
 );

@@ -796,11 +796,11 @@ describe("ThreadTitleRegenerationService", () => {
       const harness = makeHarness();
       const runtime: Pick<
         ProviderAdapter.ProviderAdapterSessionRuntime,
-        "instanceId" | "providerSessionId" | "syncGeneratedTitle"
+        "instanceId" | "providerSessionId" | "syncThreadTitle"
       > = {
         providerSessionId,
         instanceId: modelSelection.instanceId,
-        syncGeneratedTitle: ({ appThread, isCurrent }) =>
+        syncThreadTitle: ({ appThread, isCurrent }) =>
           Effect.gen(function* () {
             if (yield* isCurrent) forwarded.push(appThread.title);
           }),
@@ -891,9 +891,125 @@ describe("ThreadTitleRegenerationService", () => {
         });
         yield* synchronize;
         assert.deepEqual(forwarded, ["Generated title"]);
+
+        const rename = (title: string) =>
+          Effect.gen(function* () {
+            const commandId = CommandId.make(`command:title:rename:${title}`);
+            yield* threads.dispatch({ type: "thread.metadata.update", commandId, threadId, title });
+            const requests = yield* outbox.listByCommandId(commandId);
+            const request = requests.find(
+              (entry) => entry.request.type === "thread-title.sync",
+            )?.request;
+            assert(request?.type === "thread-title.sync");
+            return titleService.synchronize({ threadId, ...request });
+          });
+        // Accepting the displayed title manually invalidates the previous generated-title job.
+        const accepted = yield* rename("Generated title");
+        yield* accepted;
+        const stale = yield* rename("First edit");
+        const latest = yield* rename("Second edit");
+        yield* stale;
+        yield* synchronize;
+        yield* latest;
+        assert.deepEqual(forwarded, ["Generated title", "Generated title", "Second edit"]);
       }).pipe(Effect.provide(harness.layer));
     },
   );
+
+  it.effect.each([
+    { draft: "Fix this", result: "resolved" },
+    { draft: "New Session", result: "resolved" },
+    { draft: "Unknown issue", result: "resolved" },
+    { draft: "Unknown issue", result: "unchanged" },
+    { draft: "Unknown issue", result: "declined" },
+    { draft: "Unknown issue", result: "after compact" },
+    { draft: "Fix login", result: "already specific" },
+  ])("uses the first reply once for unresolved drafts ($draft, $result)", ({ draft, result }) => {
+    const harness = makeHarness({
+      generateTitle: (input) =>
+        Effect.succeed({
+          title: input.previousTitle && result !== "unchanged" ? "Login redirect loop" : draft,
+          needsRefinement: draft === "Unknown issue",
+          declined: Boolean(input.previousTitle) && result === "declined",
+        }),
+    });
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = yield* createThread({
+        command: "title:late:create",
+        thread: "title:late",
+        title: "New thread",
+      });
+      if (result === "after compact") {
+        yield* dispatchUserMessage({
+          command: "title:compact",
+          threadId,
+          text: "/compact",
+          titleSeed: "/compact",
+        });
+      }
+      const requestId = CommandId.make("title:late:first");
+      const seed = result === "already specific" ? draft : "Fix this";
+      yield* dispatchUserMessage({ command: requestId, threadId, text: seed, titleSeed: seed });
+      const run = (yield* threads.getThreadProjection(threadId)).runs.at(-1);
+      assert(run);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "title:late:reply",
+            makeMessage(threadId, MessageId.make("reply"), now, {
+              runId: run.id,
+              text: "I found a redirect loop in the login handler.",
+            }),
+          ),
+          runEvent("title:late:completed", "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* titles.execute({
+        threadId,
+        requestId,
+        kind: { type: "initial", messageId: run.userMessageId },
+      });
+      const initial = (yield* threads.getThreadProjection(threadId)).thread;
+      const pending = initial.titleRegeneration;
+      if (result === "already specific") {
+        assert.isNotOk(pending);
+        assert.isUndefined(initial.titleRefinementMessageId);
+        assert.equal(initial.title, seed);
+        return;
+      }
+      assert(pending);
+      const jobs = yield* outbox.listByCommandId(pending.requestId);
+      const job = jobs.find((entry) => entry.request.type === "thread-title.generate")?.request;
+      assert(job?.type === "thread-title.generate");
+      yield* titles.execute({ threadId, requestId: pending.requestId, kind: job.kind });
+      const final = (yield* threads.getThreadProjection(threadId)).thread;
+      assert.equal(
+        final.title,
+        result === "declined" || result === "unchanged" ? draft : "Login redirect loop",
+      );
+      assert.isNotOk(final.titleRegeneration);
+      assert.isUndefined(final.titleRefinementMessageId);
+      const effects = yield* outbox.listByCommandId(
+        CommandId.make(`${pending.requestId}:title-complete`),
+      );
+      const sync = effects.find((entry) => entry.request.type === "thread-title.sync")?.request;
+      assert(sync?.type === "thread-title.sync");
+      assert.equal(sync.title, final.title);
+      assert.lengthOf(harness.generateThreadTitle.mock.calls, 2);
+      const request = harness.generateThreadTitle.mock.calls[1]?.[0];
+      assert(request);
+      assert.include(request.message, "redirect loop");
+    }).pipe(Effect.provide(harness.layer));
+  });
 
   it.effect("lands the regenerated title from the conversation digest", () =>
     Effect.gen(function* () {
@@ -1122,46 +1238,55 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("clears the initial title marker within a minute when the provider hangs", () =>
-    Effect.gen(function* () {
-      // Text generation runners give up on their own only after 180 seconds.
-      const harness = makeHarness({
-        generateTitle: () =>
-          Effect.sleep("180 seconds").pipe(
-            Effect.andThen(
-              Effect.fail(
-                new TextGenerationError({
-                  operation: "generateThreadTitle",
-                  detail: "Codex CLI request timed out.",
-                }),
+  it.effect.each(["initial", "refinement"])(
+    "clears a hung automatic title request within a minute (%s)",
+    (step) =>
+      Effect.gen(function* () {
+        // Text generation runners give up on their own only after 180 seconds.
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.sleep("180 seconds").pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateThreadTitle",
+                    detail: "Codex CLI request timed out.",
+                  }),
+                ),
               ),
             ),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const threadId = yield* createThread({
-          command: "command:title:hang:create",
-          thread: "thread:title:hang",
         });
-        yield* dispatchUserMessage({
-          command: "command:title:hang:message",
-          threadId,
-          text: "Fix the flaky login test",
-        });
-        const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
-        const messageId = MessageId.make("command:title:hang:message:message");
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: "command:title:hang:create",
+            thread: "thread:title:hang",
+          });
+          yield* dispatchUserMessage({
+            command: "command:title:hang:message",
+            threadId,
+            text: "Fix the flaky login test",
+          });
+          const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
+          const messageId = MessageId.make("command:title:hang:message:message");
 
-        const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-        );
-        yield* TestClock.adjust("1 minute");
-        const projection = yield* threads.getThreadProjection(threadId);
-        yield* Fiber.interrupt(fiber);
+          const fiber = yield* Effect.forkChild(
+            service.execute({
+              threadId,
+              requestId,
+              kind:
+                step === "initial"
+                  ? { type: "initial", messageId }
+                  : { type: "regenerate", automatic: true },
+            }),
+          );
+          yield* TestClock.adjust("1 minute");
+          const projection = yield* threads.getThreadProjection(threadId);
+          yield* Fiber.interrupt(fiber);
 
-        assert.isNotOk(projection.thread.titleRegeneration);
-      }).pipe(Effect.provide(harness.layer));
-    }),
+          assert.isNotOk(projection.thread.titleRegeneration);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 });

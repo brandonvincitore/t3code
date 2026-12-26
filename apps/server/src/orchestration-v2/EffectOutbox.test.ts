@@ -699,7 +699,7 @@ it.layer(layerTest, { buildPerTest: true })("EffectOutboxV2 and EffectWorkerV2",
     }),
   );
 
-  it.effect("starts turns while slow title generations hold every title slot", () =>
+  it.effect("starts turns and syncs manual renames while generation holds every title slot", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandId = CommandId.make("command:outbox-title-starvation");
@@ -732,18 +732,30 @@ it.layer(layerTest, { buildPerTest: true })("EffectOutboxV2 and EffectWorkerV2",
               runId: RunId.make(`run:outbox-title-starvation:${index}`),
             },
           })),
+          {
+            id: "effect:outbox-title-starvation:rename",
+            commandId,
+            threadId: titleThreads[2]!,
+            request: {
+              type: "thread-title.sync" as const,
+              providerThreadId: ProviderThreadId.make("provider-thread:rename"),
+              manual: true,
+              title: "My title",
+            },
+          },
         ];
         yield* EffectWorker.runDaemonWithOptions({ lanes: { turns: { concurrency: 2 } } }).pipe(
           Effect.forkScoped,
         );
         yield* outbox.enqueue(effects);
         yield* outbox.notifyAvailable(EffectOutbox.EFFECT_LANES, effects.length);
-        assert.deepEqual((yield* Queue.takeN(started, 5)).toSorted(), [
+        assert.deepEqual((yield* Queue.takeN(started, 6)).toSorted(), [
           "provider-turn.start",
           "provider-turn.start",
           "thread-title.generate",
           "thread-title.generate",
           "thread-title.generate",
+          "thread-title.sync",
         ]);
 
         yield* Deferred.succeed(release, undefined);

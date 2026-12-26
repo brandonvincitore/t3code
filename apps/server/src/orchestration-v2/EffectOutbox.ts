@@ -141,6 +141,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread-title.sync"),
+    manual: Schema.optional(Schema.Boolean),
     title: Schema.String,
     lastRegenerationRequestId: Schema.optional(CommandId),
     updatedAt: Schema.optional(Schema.String),
@@ -153,7 +154,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("thread-title.generate"),
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
-      Schema.Struct({ type: Schema.Literal("regenerate") }),
+      Schema.Struct({
+        type: Schema.Literal("regenerate"),
+        automatic: Schema.optional(Schema.Literal(true)),
+      }),
     ]),
   }),
   Schema.Struct({
@@ -162,6 +166,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
+export type ThreadTitleGenerationKind = Extract<
+  OrchestrationEffectRequestV2,
+  { type: "thread-title.generate" }
+>["kind"];
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
@@ -206,7 +214,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
-  "thread-title.sync": "titles",
+  "thread-title.sync": "control",
   "checkpoint.capture": "housekeeping",
   "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",

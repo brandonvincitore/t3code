@@ -42,7 +42,7 @@ const renameParams = Schema.decodeUnknownSync(
     sessionSource: Schema.Literal("local"),
   }),
 );
-const fixture = Effect.fn("test.nativeTitles.fixture")(function* () {
+const fixture = Effect.fn("test.nativeTitles.fixture")(function* (named = false) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-titles-" });
@@ -142,10 +142,15 @@ const fixture = Effect.fn("test.nativeTitles.fixture")(function* () {
   const scope = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
   yield* bind(support).pipe(Scope.provide(scope));
-  const initialize = support.initialize({ runtime, session, turn, observedTitle: undefined });
+  const initialize = support.initialize({
+    runtime,
+    session,
+    turn: { ...turn, appThread: { ...turn.appThread, titleRenamed: named } },
+    observedTitle: undefined,
+  });
   const sync = (
     title: string,
-    options: { current?: boolean; manual?: boolean; nativeId?: string } = {},
+    options: { current?: Effect.Effect<boolean>; manual?: boolean; nativeId?: string } = {},
     target = support,
   ) =>
     target.synchronize({
@@ -153,7 +158,7 @@ const fixture = Effect.fn("test.nativeTitles.fixture")(function* () {
       session: { ...session, sessionId: options.nativeId ?? sessionId },
       appThread: { ...turn.appThread, title, titleManuallySet: options.manual ?? false },
       providerThread,
-      isCurrent: Effect.succeed(options.current ?? true),
+      isCurrent: options.current ?? Effect.succeed(true),
     });
   const title = fs.readFileString(recordPath).pipe(
     Effect.flatMap(decodeTitle),
@@ -201,13 +206,13 @@ it.effect(
         yield* h.sync("Generated title");
         assert.equal(yield* h.title, "Generated title");
         yield* h.sync("Manual T3 title", { manual: true });
-        assert.equal(yield* h.title, "Generated title");
-        assert.equal(h.renames(), 2);
+        assert.equal(yield* h.title, "Manual T3 title");
+        assert.equal(h.renames(), 3);
         const restarted = yield* makeKiroNativeTitles(h.turn.providerThread.providerInstanceId);
         yield* h.bind(restarted);
         yield* Scope.close(h.scope, Exit.void);
         yield* h.observe("Late old-runtime manual title");
-        yield* h.observe("Generated title", restarted);
+        yield* h.observe("Manual T3 title", restarted);
         h.onRename((title) => h.observe(title, restarted));
         yield* h.sync("Later generated title", {}, restarted);
         assert.equal(yield* h.title, "Later generated title");
@@ -219,7 +224,7 @@ it.effect(
           if (divergence === "live") yield* h.fs.writeFileString(h.recordPath, persisted);
           if (divergence === "aba") yield* h.observe("Later generated title", restarted);
         }
-        yield* h.sync("Must stay in T3", {}, restarted);
+        yield* h.sync("Must stay in T3", { manual: true }, restarted);
         assert.equal(
           yield* h.title,
           divergence === "disk" ? "Manual native title" : "Later generated title",
@@ -229,9 +234,26 @@ it.effect(
         yield* h.bind(reconstructed);
         yield* h.sync("Still must stay in T3", {}, reconstructed);
         assert.equal(yield* h.title, "Later generated title");
-        assert.equal(h.renames(), 3);
+        assert.equal(h.renames(), 4);
       }
     }).pipe(Effect.provide(layer), Effect.scoped),
+);
+
+it.effect("keeps a confirmed T3 write when the next rename arrives while Kiro is replying", () =>
+  Effect.gen(function* () {
+    const h = yield* fixture(true);
+    yield* h.initialize;
+    let current = true;
+    h.onRename(() =>
+      Effect.sync(() => {
+        current = false;
+      }),
+    );
+    yield* h.sync("Regenerated after a named launch", { current: Effect.sync(() => current) });
+    assert.equal(yield* h.title, "Regenerated after a named launch");
+    yield* h.sync("Final edit", { manual: true });
+    assert.equal(yield* h.title, "Final edit");
+  }).pipe(Effect.provide(layer), Effect.scoped),
 );
 
 it.effect(
@@ -242,7 +264,7 @@ it.effect(
       yield* h.sync("No receipt");
       assert.equal(h.renames(), 0);
       yield* h.initialize;
-      yield* h.sync("Stale job", { current: false });
+      yield* h.sync("Stale job", { current: Effect.succeed(false) });
       yield* h.sync("Unsafe native id", { nativeId: "../native-session" });
       const original = yield* h.fs.readFileString(h.recordPath);
       const valid = yield* decodeUnknownRecord(original);

@@ -469,9 +469,11 @@ const PREFLIGHT_PRIMARY_STATES = [
   "signed out",
   "signed out, fallback failed",
   "kiro ready",
+  "kiro pending",
   "kiro signed out",
   "kiro exhausted",
   "kiro disabled",
+  "kiro project disabled",
   "cannot generate text",
   "model cannot generate text",
   "disabled",
@@ -513,7 +515,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         models: [],
         slashCommands: [],
         skills: [],
-        ...(kiro && instanceId === primary ? { supportsThreadTitleGeneration: true } : {}),
+        ...(kiro && instanceId === primary
+          ? { supportsTextGeneration: false, supportsThreadTitleGeneration: true }
+          : {}),
         ...(state === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
@@ -601,17 +605,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }),
           ServerSettings.layerTest({
             providerInstances: {
+              ...(kiro
+                ? { [primary]: { driver: ProviderDriverKind.make("kiro"), enabled: true } }
+                : {}),
               [fallback]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
                 config: { customModels: [threadDefault.model] },
               },
             },
             defaultModelSelection: threadDefault,
-            ...(state.includes("fallback disabled for")
+            ...(state.includes("fallback disabled for") || state === "project disabled"
               ? {
                   projectSettingsOverrides: {
                     [state.endsWith("another project") ? ProjectId.make("project-b") : projectId]: {
-                      providerInstances: { [fallback]: { enabled: false } },
+                      providerInstances: {
+                        [state === "project disabled" ? primary : fallback]: { enabled: false },
+                      },
                     },
                   },
                 }
@@ -639,6 +648,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       .pipe(Effect.exit);
     if (
       primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "kiro pending" ||
+      primaryState === "kiro signed out" ||
+      primaryState === "kiro project disabled" ||
       primaryState === "kiro disabled"
     ) {
       expect(Exit.isFailure(generated)).toBe(true);

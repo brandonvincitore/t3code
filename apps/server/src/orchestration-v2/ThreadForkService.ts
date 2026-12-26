@@ -134,6 +134,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         titleManuallySet: titleRenamed,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
+        titleRefinementMessageId: undefined,
         lastTitleRegeneration: null,
         titleRenamed,
         activeProviderThreadId: null,

@@ -618,6 +618,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   titleManuallySet: Schema.optional(Schema.Boolean),
+  titleRefinementMessageId: Schema.optional(MessageId),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -4013,6 +4014,7 @@ export const OrchestrationV2Command = Schema.Union([
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
     outcome: Schema.optional(ThreadTitleRegenerationOutcome),
+    refineAfterMessageId: Schema.optional(MessageId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.runtime-mode.set"),

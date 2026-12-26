@@ -48,6 +48,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { makeProviderThread } from "../../../testkit/PersistenceFixtures.ts";
 import { makeAssistantStreamingFilter } from "../assistantStreaming.ts";
 import { makeProviderEventRoutingState, routeProviderEvent } from "../RunExecutionService.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -1240,6 +1241,24 @@ it.live.each([
     admission: "manual",
     initialObservation: "Native manual name before first rename",
   },
+  {
+    renameOutcome: "confirmed",
+    observation: "offline",
+    admission: "ordinary",
+    initialObservation: undefined,
+  },
+  {
+    renameOutcome: "confirmed",
+    observation: "archive",
+    admission: "ordinary",
+    initialObservation: undefined,
+  },
+  {
+    renameOutcome: "confirmed",
+    observation: "switch",
+    admission: "ordinary",
+    initialObservation: undefined,
+  },
   { renameOutcome: "confirmed", observation: "aba", admission: "null", initialObservation: null },
   { renameOutcome: "confirmed", observation: "aba", admission: "empty", initialObservation: "" },
   {
@@ -1280,6 +1299,12 @@ it.live.each([
       const meaningfulInitial =
         typeof initialObservation === "string" && initialObservation.trim().length > 0;
       const ownsTitle = renameOutcome === "confirmed" && !meaningfulInitial;
+      const ownershipChanges = observation === "archive" || observation === "switch";
+      const titleAfterReload = ownershipChanges
+        ? "Later generated T3 title"
+        : observation === "offline"
+          ? "Different T3 title"
+          : "CLI deliberate name";
       const evidenceDir = Option.getOrUndefined(
         yield* Config.option(Config.String("T3_KIRO_TITLE_TEST_EVIDENCE_DIR")),
       );
@@ -1411,6 +1436,10 @@ createInterface({ input: process.stdin }).on('line', line => {
           ),
       }).pipe(Effect.provideService(FileSystem.FileSystem, titleFileSystem));
       const now = yield* DateTime.now;
+      const reservedId = (yield* IdAllocator.IdAllocatorV2).derive.pendingProviderThread({
+        driver: KIRO_PROVIDER,
+        attemptId: RunAttemptId.make("title-first-attempt"),
+      });
       for (const reloaded of [false, true]) {
         yield* Effect.gen(function* () {
           const session = yield* adapter.openSession({
@@ -1420,12 +1449,33 @@ createInterface({ input: process.stdin }).on('line', line => {
             providerSessionId: ProviderSessionId.make(`title-process-${reloaded}`),
             ...(reloaded ? { initialNativeThreadId: "native-fresh-root" } : {}),
           });
-          const providerThread = yield* session.ensureThread({
-            threadId,
-            modelSelection,
-            runtimePolicy,
-            title: "New thread",
+          const reserved = makeProviderThread(threadId, reservedId, now, {
+            driver: KIRO_PROVIDER,
+            providerInstanceId: instanceId,
+            providerSessionId: session.providerSessionId,
+            status: "not_loaded",
           });
+          const providerThread = reloaded
+            ? yield* session.resumeThread({
+                providerThread: {
+                  ...reserved,
+                  nativeThreadRef: {
+                    driver: KIRO_PROVIDER,
+                    nativeId: "native-fresh-root",
+                    strength: "strong",
+                  },
+                },
+                modelSelection,
+                runtimePolicy,
+              })
+            : yield* session.ensureThread({
+                threadId,
+                modelSelection,
+                runtimePolicy,
+                title: "New thread",
+                existingProviderThread: reserved,
+              });
+          assert.equal(providerThread.id, reservedId);
           const request = peer!.request;
           const send = (ordinal: number, title: string) => {
             const turn = makeTurnInput({
@@ -1438,8 +1488,24 @@ createInterface({ input: process.stdin }).on('line', line => {
               messageText: "Fix login\nDetails",
             });
             return Effect.gen(function* () {
-              const start = session.startTurn({ ...turn, appThread: { ...turn.appThread, title } });
-              if (!reloaded && ordinal === 1 && initialObservation !== undefined) {
+              const appThread = { ...turn.appThread, title, titleRenamed: reloaded };
+              let current = reloaded ? { ...appThread, title: "Different T3 title" } : appThread;
+              const start = session.startTurn({
+                ...turn,
+                appThread,
+                readThreadForTitleSync: Effect.sync(() => current),
+              });
+              if (reloaded && ownershipChanges) {
+                holdFirstLookup = true;
+                const starting = yield* start.pipe(Effect.forkScoped);
+                yield* Deferred.await(lookupEntered);
+                current =
+                  observation === "archive"
+                    ? { ...current, archivedAt: now }
+                    : { ...current, providerInstanceId: ProviderInstanceId.make("other") };
+                yield* Deferred.succeed(releaseLookup, undefined);
+                yield* Fiber.join(starting);
+              } else if (!reloaded && ordinal === 1 && initialObservation !== undefined) {
                 const starting = yield* start.pipe(Effect.forkScoped);
                 yield* Effect.gen(function* () {
                   yield* Deferred.await(lookupEntered);
@@ -1469,7 +1535,7 @@ createInterface({ input: process.stdin }).on('line', line => {
               assert.equal(terminalStatus(yield* collectTurn(session.events)), "completed");
             });
           };
-          yield* send(1, reloaded ? "Different T3 title" : "Fix login");
+          yield* send(1, reloaded ? "Stale T3 title" : "Fix login");
           if (!reloaded && initialObservation !== undefined) {
             milestones.push("first turn completed");
             const receiptFiles = (yield* fs.exists(receiptDirectory))
@@ -1516,7 +1582,7 @@ createInterface({ input: process.stdin }).on('line', line => {
                 sessionId: "native-fresh-root",
                 cwd: root,
                 title: reloaded
-                  ? "CLI deliberate name"
+                  ? titleAfterReload
                   : meaningfulInitial
                     ? initialObservation
                     : ownsTitle
@@ -1537,7 +1603,7 @@ createInterface({ input: process.stdin }).on('line', line => {
               now,
             });
             const synchronize = (title: string) =>
-              session.syncGeneratedTitle?.({
+              session.syncThreadTitle?.({
                 appThread: { ...generated.appThread, title },
                 providerThread,
                 isCurrent: Effect.succeed(true),
@@ -1571,6 +1637,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             });
             yield* observe(afterGenerated.title);
             yield* synchronize(afterGenerated.title);
+            if (observation === "offline" || ownershipChanges) return;
             yield* observe("Observed manual title");
             if (observation === "aba") yield* observe(afterGenerated.title);
             yield* synchronize("Must not overwrite an observed native edit");
@@ -1591,9 +1658,9 @@ createInterface({ input: process.stdin }).on('line', line => {
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      assert.equal(saved.title, "CLI deliberate name");
+      assert.equal(saved.title, titleAfterReload);
       assert.equal(saved.titleSetByUser, true);
-      assert.equal(saved.promptCount, 4);
+      assert.equal(saved.promptCount, observation === "offline" || ownershipChanges ? 2 : 4);
       assert.equal(saved.titleModelAttempts, ownsTitle || meaningfulInitial ? 0 : 1);
       const firstPrompt = wire.findIndex((event) => event.method === "session/prompt");
       const persisted = wire.findIndex((event) => event.method === "fixture/title-persisted");
@@ -1633,6 +1700,18 @@ createInterface({ input: process.stdin }).on('line', line => {
                   params: {
                     sessionId: "native-fresh-root",
                     title: "Later generated T3 title",
+                    sessionSource: "local",
+                  },
+                },
+              ]
+            : []),
+          ...(observation === "offline"
+            ? [
+                {
+                  method: "_kiro/session/rename",
+                  params: {
+                    sessionId: "native-fresh-root",
+                    title: "Different T3 title",
                     sessionSource: "local",
                   },
                 },

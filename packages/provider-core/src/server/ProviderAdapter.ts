@@ -723,6 +723,8 @@ export interface ProviderAdapterTurnInput {
     readonly threadId: ThreadId;
     readonly providerThreadId: ProviderThreadId;
   }) => Effect.Effect<number>;
+  /** Rereads the thread after a native load, only while this session still owns the binding. */
+  readonly readThreadForTitleSync?: Effect.Effect<OrchestrationV2AppThread | undefined>;
 }
 
 export type ProviderAdapterResumeTurnInput = Omit<
@@ -970,7 +972,7 @@ export interface ProviderAdapterSessionRuntime {
     cwd?: string | null,
   ) => number | undefined;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
-  readonly syncGeneratedTitle?: (input: {
+  readonly syncThreadTitle?: (input: {
     readonly appThread: OrchestrationV2AppThread;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly isCurrent: Effect.Effect<boolean>;

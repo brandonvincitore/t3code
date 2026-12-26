@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -102,56 +103,83 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
-    const selectedDisabled = selected?.enabled === false;
+    const isTitle = operation === "generateThreadTitle";
+    // The registry keeps failed instances separately. An unknown id alone never authorizes fallback.
+    const selected =
+      snapshots.find((provider) => provider.instanceId === rejectedId) ??
+      (isTitle
+        ? (yield* registry.listUnavailable).find((provider) => provider.instanceId === rejectedId)
+        : undefined);
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const titleSettings = isTitle ? yield* readSettings : undefined;
+    const selectedDisabled =
+      selected !== undefined &&
+      (!selected.enabled ||
+        (titleSettings !== undefined &&
+          (!isProviderAvailable(selected) ||
+            !isManagedDriverAllowed(serverSettings.managedPolicy, selected.driver) ||
+            !resolveProjectProviderInstanceEnabled(titleSettings, projectId ?? null, rejectedId))));
+    const kiroTitle = isTitle && selected?.driver === "kiro";
+    // Kiro's model listing can launch a browser login when the account is signed out.
+    if (kiroTitle && !selectedDisabled && selected.auth.status !== "authenticated") {
+      return yield* new TextGenerationError({
+        operation,
+        detail:
+          selected.auth.status === "unauthenticated"
+            ? "Sign in to Kiro to generate thread titles."
+            : "Kiro sign-in has not been confirmed yet.",
+      });
+    }
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
         (selected !== undefined && !investigates(selected.instanceId)));
-    // Only a failed probe counts: a pending one is also not installed yet.
+    // A pending probe also reports not installed. Managed Codex reports sign-out as a warning.
     const unusable =
       cannotInvestigate ||
       selectedDisabled ||
       (selected?.enabled === true &&
-        ((operation === "generateThreadTitle"
+        ((isTitle
           ? !isProviderThreadTitleGenerationCapable(selected)
           : !isProviderTextGenerationCapable(selected)) ||
           selected.models.find((model) => model.slug === selection.model)
             ?.supportsTextGeneration === false ||
-          (selected.status === "error" &&
-            (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (
-      (unusable || exhaustedUsageWindow(selected, now, selection.model)) &&
-      !(operation === "generateThreadTitle" && selected?.driver === "kiro")
-    ) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+          (selected.status === "error" && !selected.installed) ||
+          ((isTitle || selected.status === "error") &&
+            selected.auth.status === "unauthenticated")));
+    if (!kiroTitle && (unusable || exhaustedUsageWindow(selected, now, selection.model))) {
+      const settings = titleSettings ?? (yield* readSettings);
       const rejected = selection;
-      const fallbackWhere = (sameInstance: boolean) =>
+      const fallbackWhere = (target: "another" | "same" | "title-only") =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
           (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
-              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
+              (target === "same"
+                ? instanceId === rejected.instanceId && model !== rejected.model
+                : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&
+              (target === "title-only" || isProviderTextGenerationCapable(provider)) &&
+              (!isTitle || isManagedDriverAllowed(serverSettings.managedPolicy, provider.driver)) &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
               provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
+              (isTitle && provider.driver === "kiro"
+                ? provider.auth.status === "authenticated"
+                : provider.auth.status !== "unauthenticated") &&
               provider.status !== "error" &&
               isProviderAvailable(provider) &&
-              (operation === "generateThreadTitle"
-                ? isProviderThreadTitleGenerationCapable(provider)
-                : isProviderTextGenerationCapable(provider)) &&
+              (!isTitle || isProviderThreadTitleGenerationCapable(provider)) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || investigates(instanceId)) &&
@@ -160,11 +188,15 @@ export const make = Effect.gen(function* () {
           },
           {
             defaultModelSelection: settings.defaultModelSelection,
-            includeThreadTitleProviders: operation === "generateThreadTitle",
+            includeThreadTitleProviders: target === "title-only",
           },
         );
-      // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      // Exhaust general text models before spending credits on a title-only provider.
+      selection =
+        fallbackWhere("another") ??
+        fallbackWhere("same") ??
+        (isTitle ? fallbackWhere("title-only") : null) ??
+        selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -173,7 +205,7 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
       });
     }
-    if (selectedDisabled && selection.instanceId === selected.instanceId) {
+    if (selectedDisabled && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
         operation,
         detail:

@@ -744,6 +744,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
+  readonly readThreadForTitleSync?: ProviderAdapter.ProviderAdapterTurnInput["readThreadForTitleSync"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -3303,6 +3304,9 @@ export const layer: Layer.Layer<
                 ...(input.readLatestProviderTurnOrdinal === undefined
                   ? {}
                   : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
+                ...(input.readThreadForTitleSync === undefined
+                  ? {}
+                  : { readThreadForTitleSync: input.readThreadForTitleSync }),
               };
               const { message: _message, ...resumeInput } = turnInput;
               const startTurn = Effect.suspend(() =>
