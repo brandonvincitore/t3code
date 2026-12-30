@@ -5329,10 +5329,24 @@ describe("AcpAdapter", () => {
           "external_mcp_app_item-1",
         );
 
+        yield* acp.controller().emitSessionUpdate({
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "git/hello", description: "Old runtime only" }],
+        });
         yield* runInterrupted("Trigger restart", "Updated Jira issue PROJ-43", true, "cancelled");
         const postRestart = yield* runTurn("After restart", "Updated Jira issue PROJ-43");
         assert.isAbove(acp.spawnCount(), 1);
         assert.include(postRestart.prompt, tag("Updated Jira issue PROJ-43"));
+
+        const withContext = "History after restart\n\nUser message:\n/git/hello WORLD";
+        const pending = yield* acp.thread
+          .turn(withContext, {
+            bareCommand: { text: "/git/hello WORLD", onSend: Effect.void },
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(pending);
+        assert.include(prompts.at(-1), withContext);
       }).pipe(Effect.provide(layerTest)),
   );
 

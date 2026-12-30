@@ -26,7 +26,7 @@ import {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
+import { ModelOptionMemory, modelSelectionForMemory } from "@t3tools/client-runtime/model-option-memory";
 import {
   ModelSelection as ModelSelectionSchema,
   type ModelSelection,
@@ -976,7 +976,9 @@ export function decodePersistedComposerState(value: unknown): {
         .filter(([key]) => !isQueuedEditDraftKey(key)),
     ),
     unreadableDrafts: live.unreadableDrafts.filter(({ key }) => !isQueuedEditDraftKey(key)),
-    stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
+    stickyModelSelection: Option.getOrNull(
+      Option.map(decodeModelSelection(parsed.stickyModelSelection), modelSelectionForMemory),
+    ),
     modelOptionMemory: Option.getOrElse(
       decodeModelOptionMemory(parsed.modelOptionMemory),
       (): ModelOptionMemory => ({}),
@@ -1619,7 +1621,7 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelectionForMemory(modelSelection));
   schedulePersistComposerState();
 }
 
