@@ -1244,6 +1244,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   it.effect(
     "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
+      const full = Thread.ref("steer-needs-fresh-thread");
       const largeSteer = Thread.ref("steer-exceeds-window");
       const tight = Thread.ref("grouped-command-small-window");
       const command = Thread.ref("grouped-command-handoff");
@@ -1257,7 +1258,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         name: "provider-switch-grouped-commands",
         defaultModel: codexModel,
         providers: {
-          codex: { driver: "opencode", commands: ["git/hello"] },
+          codex: { driver: "opencode", commands: ["git/hello"], scriptResumeThread: true },
           claude: {
             driver: "claudeAgent",
             commands: ["git/hello"],
@@ -1337,6 +1338,24 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
         ] as const;
       return withCommands(
+        Story.runningTurn(full, "Fill the context window"),
+        Story.emit(Provider.turnRunning(full, 195_000)),
+        Story.emit(Provider.turnCompleted(full)),
+        Story.when(Thread.send(full, "Interrupted work")),
+        Story.turnStarts(full, "Interrupted work"),
+        Story.emit(Provider.turnInterrupted(full, { promptDropped: true })),
+        Story.emit(Provider.streamEnded(full)),
+        Story.when(Thread.send(full, "/git/hello WORLD")),
+        Story.call(codex.resumeThread, { threadId: full }),
+        Story.when(Thread.steer(full, "Also check the files")),
+        Story.succeed(codex.resumeThread),
+        ...turn(full, codex, {
+          text: /Interrupted work[\s\S]*\/git\/hello WORLD\s+Also check the files$/,
+        }),
+        Story.projection(full, ({ providerThreads }) => {
+          assert.match(providerThreads[0]?.nativeThreadRef?.nativeId ?? "", /:fresh-\d+$/);
+        }),
+
         Story.when(Thread.create(tight)),
         Story.when(
           Thread.send(tight, "", {

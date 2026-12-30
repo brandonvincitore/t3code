@@ -2388,6 +2388,43 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("keeps a refused fallback pending when a cached command disappeared", () =>
+    Effect.gen(function* () {
+      let sent = false;
+      const { thread, harness } = yield* openHarness({
+        suffix: "stale-grouped",
+        sdk: { command: { list: async () => ok([]) } },
+        session: {
+          promptAsync: async () => {
+            sent = true;
+            return ok(true);
+          },
+        },
+      });
+      const text = "/git/removed";
+      const result = yield* Effect.exit(
+        thread.startTurn(text, {
+          bareCommand: { text, onSend: Effect.void },
+          onPromptOffer: Effect.fail(
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: OPENCODE_PROVIDER,
+              threadId: ThreadId.make("stale-grouped"),
+              providerThreadId: thread.currentProviderThread().id,
+              runId: RunId.make("stale-grouped"),
+              refusedBeforePrompt: true,
+            }),
+          ),
+        }),
+      );
+      assert.isTrue(Exit.isFailure(result));
+      assert.isFalse(sent);
+      assert.deepInclude(yield* harness.awaitEventOf("turn.terminal"), {
+        status: "failed",
+        promptDropped: true,
+      });
+    }),
+  );
+
   it.effect(
     "admits native commands on receipt, survives HTTP timeouts, and compacts via summarize",
     () =>

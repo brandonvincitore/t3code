@@ -2762,6 +2762,25 @@ export const layer: Layer.Layer<
           ? groupedCommandName(userText)
           : undefined;
       const mayRunBare = groupedCommand !== undefined && (yield* isCachedCommand(groupedCommand));
+      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
+      const readPrompt =
+        attempt.reason === "initial" &&
+        !manualResume &&
+        run.outputSchema === undefined &&
+        run.restartContinuationOfRunId === undefined
+          ? joinWaitingSteers({
+              run,
+              providerMessage,
+              promptText: userText,
+              attachments: promptAttachments,
+              session,
+            }).pipe(
+              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+              // Steers left queued can be sent once the turn starts.
+              Effect.orElseSucceed(() => alone),
+            )
+          : Effect.succeed(alone);
+      let bareOnly = false;
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let resumedBudget:
@@ -3273,10 +3292,16 @@ export const layer: Layer.Layer<
           const context = handoffContextForThread(resumed.success);
           resumedHandoffContext = context;
           resumedRetryHandoff = yield* prepareRetryHandoff(context);
+          const starting =
+            handoffs.length || resumedRetryHandoff.handoffs.length ? yield* readPrompt : alone;
           const budget = yield* Effect.cached(
-            context.budgetWithAttachments(resumedRetryHandoff.attachments),
+            context.budgetWithAttachments(
+              resumedRetryHandoff.attachments,
+              starting.promptText,
+              starting.attachments,
+            ),
           );
-          resumedBudget = budget;
+          if (starting.steers.length === 0) resumedBudget = budget;
           const fits = yield* deliverContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
@@ -3288,14 +3313,22 @@ export const layer: Layer.Layer<
             Effect.as(true),
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
-          if (fits || mayRunBare) return resumed.success;
+          if (fits) return resumed.success;
+          if (mayRunBare && starting.steers.length === 0) {
+            bareOnly = true;
+            return resumed.success;
+          }
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
           const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
           const fitsFresh = yield* deliverContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
-            budget: freshContext.budgetWithAttachments(resumedRetryHandoff.attachments),
+            budget: freshContext.budgetWithAttachments(
+              resumedRetryHandoff.attachments,
+              starting.promptText,
+              starting.attachments,
+            ),
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -4116,7 +4149,13 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: freshRetry,
           };
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          const recoveredInput = {
+            ...turnInput,
+            providerThread: recoveredThread,
+            nativeThreadHasTurns: false,
+          };
+          if (bufferedWake) yield* session.startTurn(recoveredInput);
+          else yield* startWithHandoffs(recoveredInput);
           return recoveredThread;
         },
         Effect.mapError((cause) =>
@@ -4135,25 +4174,9 @@ export const layer: Layer.Layer<
         !bufferedWake && carriesPendingContext
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
-      // Read last, so a steer edited or cancelled during startup is not sent as it was.
-      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
-      const prompt =
-        attempt.reason === "initial" &&
-        !manualResume &&
-        run.outputSchema === undefined &&
-        run.restartContinuationOfRunId === undefined
-          ? yield* joinWaitingSteers({
-              run,
-              providerMessage,
-              promptText: userText,
-              attachments: promptAttachments,
-              session,
-            }).pipe(
-              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
-              // The run is already running; left queued, they are steered in once its turn starts.
-              Effect.orElseSucceed(() => alone),
-            )
-          : alone;
+      // Re-read after startup so edits and cancellations are honored. When only a bare command
+      // fits this session, leave steers arriving after preflight queued for their own delivery.
+      const prompt = bareOnly ? alone : yield* readPrompt;
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

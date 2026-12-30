@@ -2816,7 +2816,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 ).pipe(Effect.exit);
               }
               // OpenCode can save a submitted prompt after acknowledging Stop.
-              const promptDropped = status === "interrupted" && turn.unsentRootPromptId !== null;
+              const promptDropped = status !== "completed" && turn.unsentRootPromptId !== null;
               yield* emitRetry(
                 state,
                 turn,
@@ -2872,6 +2872,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       providerThreadId: turn.providerThreadId,
                       providerTurnId: turn.providerTurnId,
                       runOrdinal: turn.runOrdinal,
+                      ...(promptDropped ? { promptDropped: true as const } : {}),
                       failureItemOrdinal: itemOrdinal(
                         turn,
                         `terminal-failure:${turn.providerTurnId}`,
