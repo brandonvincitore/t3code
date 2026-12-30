@@ -1244,6 +1244,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   it.effect(
     "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
+      const largeSteer = Thread.ref("steer-exceeds-window");
+      const tight = Thread.ref("grouped-command-small-window");
       const command = Thread.ref("grouped-command-handoff");
       const path = Thread.ref("path-prompt-handoff");
       const removed = Thread.ref("removed-command-handoff");
@@ -1256,7 +1258,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         defaultModel: codexModel,
         providers: {
           codex: { driver: "opencode", commands: ["git/hello"] },
-          claude: { driver: "claudeAgent", commands: ["git/hello"], scriptEnsureThread: true },
+          claude: {
+            driver: "claudeAgent",
+            commands: ["git/hello"],
+            scriptEnsureThread: true,
+            modelContextWindow: 16_000,
+          },
         },
       });
       // `git/removed` is still in T3 Code's cached list, but the provider no longer has it.
@@ -1330,6 +1337,34 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
         ] as const;
       return withCommands(
+        Story.when(Thread.create(tight)),
+        Story.when(
+          Thread.send(tight, "", {
+            attachments: [
+              recording,
+              {
+                ...recording,
+                id: ChatAttachmentId.make("voice-note-22345678-1234-1234-1234-123456789abc"),
+                name: "second.wav",
+              },
+            ],
+          }),
+        ),
+        Story.turnStarts(tight, ""),
+        Story.emit(
+          Provider.turnFailed(tight, { message: "429 Too Many Requests", class: "usage_limit" }),
+        ),
+        ...switchToClaude(tight, "/git/removed WORLD"),
+        Story.call(claude.startTurn, { threadId: tight }),
+        Story.succeed(claude.startTurn),
+        Story.runs(tight, ["failed", "failed"]),
+        Story.when(Thread.send(tight, "/git/hello WORLD")),
+        ...turn(tight, claude, { text: "/git/hello WORLD", attachments: [] }),
+
+        ...reviewed(largeSteer),
+        ...switchToClaude(largeSteer, "/git/hello WORLD", { steer: "x".repeat(8_000) }),
+        Story.runs(largeSteer, ["completed", "failed", "queued:held"]),
+
         ...reviewed(command),
         ...switchToClaude(command, "/git/hello WORLD"),
         ...turn(command, claude, { text: "/git/hello WORLD" }),

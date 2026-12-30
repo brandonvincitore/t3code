@@ -2610,7 +2610,11 @@ export const layer: Layer.Layer<
           missedRuns,
           missedRunIds,
           budgetWithAttachments: Effect.fn("ProviderTurnStartService.budgetWithAttachments")(
-            function* (attachments: typeof providerMessage.attachments) {
+            function* (
+              attachments: typeof providerMessage.attachments,
+              text = userText,
+              files: typeof providerMessage.attachments = promptAttachments,
+            ) {
               // Adapters that report usage on the provider thread reset it there when they compact.
               const compactedBy =
                 handoffUsage === null || measuredContext === undefined
@@ -2623,8 +2627,8 @@ export const layer: Layer.Layer<
               return handoffBudget({
                 tokenCap,
                 modelContextWindow,
-                userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
-                attachments: [...attachments, ...promptAttachments],
+                userText: turnContext === "" ? text : `${turnContext}\n\n${text}`,
+                attachments: [...attachments, ...files],
                 providerThread: budgetProviderThread,
                 nativeContextEstimate:
                   budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -2788,6 +2792,22 @@ export const layer: Layer.Layer<
           ...effectiveHandoffs.filter((candidate) => candidate.targetRunId === run.id),
         ];
       };
+      const isCachedCommand = Effect.fnUntraced(function* (name: string) {
+        if (Option.isNone(providerRegistry)) return false;
+        const provider = (yield* providerRegistry.value.getProviders).find(
+          (candidate) => candidate.instanceId === run.providerInstanceId,
+        );
+        const workspace = provider?.workspaceSnapshots?.find(
+          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+        );
+        const commands = workspace?.slashCommands ?? provider?.slashCommands ?? [];
+        return commands.some((command) => command.name === name);
+      });
+      const groupedCommand =
+        promptAttachments.length === 0 && userText === providerMessage.text
+          ? groupedCommandName(userText)
+          : undefined;
+      const mayRunBare = groupedCommand !== undefined && (yield* isCachedCommand(groupedCommand));
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let resumedBudget:
@@ -3379,7 +3399,7 @@ export const layer: Layer.Layer<
             Effect.as(true),
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
-          if (fits) return resumed.success;
+          if (fits || mayRunBare) return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
           const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
@@ -3631,12 +3651,6 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const budget =
-        handedOffAttachments.length === 0 && resumedBudget !== undefined
-          ? resumedBudget
-          : handoffContext.budgetWithAttachments(
-              slashCommand ? [] : pendingAttachments(retryHandoff),
-            );
       const { rollbackKeptBackgroundWork: _superseded, ...currentProviderThread } =
         loadedProviderThread;
       const runningProviderThread: OrchestrationV2ProviderThread = {
@@ -3865,24 +3879,13 @@ export const layer: Layer.Layer<
           ],
         });
       });
-      const isCachedCommand = Effect.fnUntraced(function* (name: string) {
-        if (Option.isNone(providerRegistry)) return false;
-        const provider = (yield* providerRegistry.value.getProviders).find(
-          (candidate) => candidate.instanceId === run.providerInstanceId,
-        );
-        const workspace = provider?.workspaceSnapshots?.find(
-          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
-        );
-        const commands = workspace?.slashCommands ?? provider?.slashCommands ?? [];
-        return commands.some((command) => command.name === name);
-      });
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
-        budget,
+        handoffContext,
         deliveredItemIds,
         retryHandoff,
       };
@@ -3902,13 +3905,41 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
+          const ownText = turnInput.resume ? userText : turnInput.message.text;
+          const canRunBare =
+            mayRunBare &&
+            !turnInput.resume &&
+            !compact &&
+            turnInput.message.attachments.length === 0 &&
+            ownText === providerMessage.text;
+          const files = turnInput.resume ? promptAttachments : turnInput.message.attachments;
+          const missedAttachments =
+            compact || slashCommand
+              ? []
+              : pendingAttachments(retryHandoff).filter(
+                  (missed) => !files.some((current) => current.id === missed.id),
+                );
+          // Startup steers may have changed the request since resume checked the history budget.
+          const budget =
+            deliveryTarget.handoffContext === resumedHandoffContext &&
+            resumedBudget !== undefined &&
+            handedOffAttachments.length === 0 &&
+            ownText === userText &&
+            files === promptAttachments
+              ? resumedBudget
+              : deliveryTarget.handoffContext.budgetWithAttachments(
+                  missedAttachments,
+                  ownText,
+                  files,
+                );
           const delivery = yield* deliverContextHandoffs({
             t3McpAvailable,
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
             providerThread: targetThread,
             runId: run.id,
-            budget: deliveryTarget.budget,
+            budget,
+            canRunBare,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -3974,35 +4005,18 @@ export const layer: Layer.Layer<
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
-          const missedAttachments =
-            compact || slashCommand
-              ? []
-              : pendingAttachments(retryHandoff).filter(
-                  (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
-                );
           // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
+          const prompted =
+            delivery.requiresBareCommand || context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           // A resume has no text of its own; any other start may have steers joined to it.
-          const ownText = turnInput.resume ? userText : turnInput.message.text;
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
           const text = slashCommand ? ownText : withInlineContext(context, requestText);
           let ranBareCommand = false;
-          // A command may ignore its arguments, so anything added to the user's words (a file, a
-          // joined steer, context) needs the full prompt.
-          const commandName =
-            prompted &&
-            !turnInput.resume &&
-            !compact &&
-            turnInput.message.attachments.length === 0 &&
-            ownText === providerMessage.text
-              ? groupedCommandName(ownText)
-              : undefined;
-          // The cached list only spares a path the adapter's live lookup, which has the final say.
+          // The adapter checks the live command list. A stale entry must still pass the prompt budget.
           const bareCommand =
-            commandName !== undefined && (yield* isCachedCommand(commandName))
+            prompted && canRunBare
               ? {
                   text: ownText,
                   onSend: Effect.sync(() => {
@@ -4017,12 +4031,10 @@ export const layer: Layer.Layer<
             // An adapter can send the same prompt again, also after its delivery was recorded.
             if (offerRecorded) return Effect.void;
             return inlineDeliveryLock.withPermits(1)(
-              Effect.suspend(() => (promptDroppedOnTerminal ? Effect.void : delivery.offered)).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    offerRecorded = true;
-                  }),
-                ),
+              Effect.gen(function* () {
+                if (!promptDroppedOnTerminal) yield* delivery.offered;
+                offerRecorded = true;
+              }).pipe(
                 // Sent without this mark, a lost acceptance would send the history twice.
                 Effect.mapError(
                   (cause) =>
@@ -4059,7 +4071,9 @@ export const layer: Layer.Layer<
                   ...(text === ownText
                     ? {}
                     : { inlineContextLength: text.length - ownText.length }),
-                  ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
+                  ...(delivery.inlineHandoffs.length === 0 && !delivery.requiresBareCommand
+                    ? {}
+                    : { onPromptOffer }),
                   ...(bareCommand === undefined ? {} : { bareCommand }),
                 }),
           );
@@ -4240,9 +4254,7 @@ export const layer: Layer.Layer<
           const recoveredRetry = yield* prepareRetryHandoff(freshContext);
           deliveryTarget = {
             providerThread: recoveredThread,
-            budget: freshContext.budgetWithAttachments(
-              slashCommand ? [] : pendingAttachments(recoveredRetry),
-            ),
+            handoffContext: freshContext,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: recoveredRetry,
           };

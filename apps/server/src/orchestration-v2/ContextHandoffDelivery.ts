@@ -68,6 +68,7 @@ export const scheduledResponseContext = (response: string): string => {
 };
 
 const NOTHING_INLINE = {
+  requiresBareCommand: false,
   context: "",
   offered: Effect.void,
   delivered: Effect.void,
@@ -87,6 +88,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    readonly canRunBare?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -168,7 +170,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     });
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline) return NOTHING_INLINE;
-      return yield* new ContextHandoffBudgetError();
+      const error = new ContextHandoffBudgetError();
+      // Only the adapter knows whether a cached command still exists. Refuse its prompt fallback.
+      if (input.canRunBare)
+        return { ...NOTHING_INLINE, requiresBareCommand: true, offered: Effect.fail(error) };
+      return yield* error;
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
@@ -229,6 +235,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return NOTHING_INLINE;
     }
     return {
+      requiresBareCommand: false,
       context: renderHistory(selected.messages, selected.context),
       offered,
       delivered: persist("inline"),
