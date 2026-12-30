@@ -224,6 +224,8 @@ const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
 );
 
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
+  // The same layer as the application's, so both share one quit state.
+  Layer.provide(DesktopLifecycle.layer),
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
   Layer.provideMerge(layerDesktopWslEnvironment),
@@ -295,7 +297,10 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
 // Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
 const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.flatMap((clerkContext) =>
-    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
+    layerDesktopApplicationRuntime.pipe(
+      Layer.provideMerge(Layer.succeedContext(clerkContext)),
+      Layer.provide(DesktopPreReadyPlatform.layerWaylandOutputWatch),
+    ),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
