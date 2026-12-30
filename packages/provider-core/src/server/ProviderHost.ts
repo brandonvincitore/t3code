@@ -1,6 +1,7 @@
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { NativeHistoryReadError } from "@t3tools/contracts/nativeHistory";
 import type { BackgroundScope } from "@t3tools/contracts/background";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
@@ -73,6 +74,11 @@ export class ProviderHost extends Context.Service<
       pid: number,
     ) => Effect.Effect<ProviderProcessIdentity | undefined>;
     readonly ensureProcessIdentity: Effect.Effect<void, ProviderProcessIdentityUnavailableError>;
+    /** Whether the absolute path is a file attached to this thread, or the text taken from one. */
+    readonly canReadThreadAttachment?: (
+      threadId: ThreadId,
+      attachmentPath: string,
+    ) => Effect.Effect<boolean>;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its

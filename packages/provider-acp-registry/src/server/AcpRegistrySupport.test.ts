@@ -648,7 +648,8 @@ describe("AcpRegistrySupport", () => {
       expect(commands).not.toContain("install --global");
 
       const allowed = yield* makeResolver();
-      yield* allowed.resolve(settings(), "/workspace", toolchain.environment);
+      const installed = yield* allowed.resolve(settings(), "/workspace", toolchain.environment);
+      expect(installed.repairInstall).toBeDefined();
       // A newer release must not strand what is installed, since it could never be installed.
       published = {
         ...makeAgent({ npx: { package: "@example/acp@V2.0.0", args: ["--new-protocol"] } }),
@@ -663,6 +664,7 @@ describe("AcpRegistrySupport", () => {
       expect(cached.spawn.command).toBe(toolchain.executablePath);
       expect(cached.spawn.args).toEqual(["--stdio"]);
       expect(cached.agent?.version).toBe(agent.version);
+      expect(cached.repairInstall).toBeUndefined();
       expect(yield* frozen.prepare({ agentId: agent.id })).toMatchObject({
         version: agent.version,
         prepared: true,

@@ -6,43 +6,63 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
 
-it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
-  Effect.gen(function* () {
-    const sessions = yield* McpProviderSessions.McpProviderSessions;
-    const instance = ProviderInstanceId.make("codex");
-    const name = "docs";
-    const a = ThreadId.make("a");
-    const b = ThreadId.make("b");
-    for (const threadId of [a, b]) {
-      yield* sessions.set({
-        environmentId: EnvironmentId.make("env"),
-        threadId,
-        providerSessionId: threadId,
-        providerInstanceId: instance,
-        endpoint: "http://127.0.0.1/mcp",
-        authorizationHeader: "Bearer token",
-        browserToolsAvailable: false,
-        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
-        tools: {
-          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
-          disabledSkills: [],
-          fingerprint: threadId,
+it.effect.each([true, false])(
+  "a healthy server cannot clear a different project’s same-named MCP failure (built-in MCP: %s)",
+  (builtInEnabled) =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const instance = ProviderInstanceId.make("codex");
+      const name = "docs";
+      const a = ThreadId.make("a");
+      const b = ThreadId.make("b");
+      const transport = { type: "stdio" as const, command: "docs", args: [], env: [] };
+      for (const threadId of [a, b]) {
+        const owner = {
+          providerInstanceId: instance,
+          mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
+        };
+        const tools = { servers: [{ name, transport }], disabledSkills: [], fingerprint: threadId };
+        if (!builtInEnabled) {
+          yield* sessions.setTools(threadId, tools, owner);
+          assert.isUndefined(yield* sessions.read(threadId));
+          continue;
+        }
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId,
+          providerSessionId: threadId,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          ...owner,
+          tools,
+        });
+      }
+      yield* sessions.reportStartup(
+        a,
+        instance,
+        name,
+        { canDisable: true },
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [ProjectId.make("project-a")]: { mcpServers: { [name]: { enabled: true, transport } } },
+          },
         },
-      });
-    }
-    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
-    yield* sessions.reportStartup(b, instance, name, null);
-    assert.deepEqual(
-      (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
-      [["project", ProjectId.make("project-a")]],
-    );
-    yield* sessions.reportStartup(a, instance, name, null);
-    assert.deepEqual(yield* sessions.startupFailures, []);
-  }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+      yield* sessions.reportStartup(b, instance, name, null);
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
+        [["project", ProjectId.make("project-a")]],
+      );
+      yield* sessions.reportStartup(a, instance, name, null);
+      assert.deepEqual(yield* sessions.startupFailures, []);
+    }).pipe(Effect.provide(McpProviderSessions.layerWithBuiltIn(builtInEnabled))),
 );
 
 it.effect("a thread's MCP sign-in stays until that thread recovers or is unloaded", () =>
@@ -114,6 +134,24 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     yield* sessions.clear(a);
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, []);
+
+    // A shared process unloads a thread but keeps its session cached.
+    yield* open(a);
+    const load = { ended: false };
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, load);
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, [a]);
+    load.ended = true;
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, []);
+
+    // The same failure from the next load holds the row again.
+    const earlier = { ended: false };
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, earlier);
+    earlier.ended = true;
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, { ended: false });
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, [a]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

@@ -321,3 +321,22 @@ describe("makeUsageDayFormatter", () => {
     expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
   });
 });
+
+it.each(["claude", "kiro"] as const)(
+  "counts a forked %s session's shared usage once, as T3 Code's when it ran either fork",
+  (provider) => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      t3Sessions: new Set(["t3-fork"]),
+    });
+    aggregator.add(record({ provider, sessionId: "original", dedupeKey: "shared" }));
+    aggregator.add(record({ provider, sessionId: "t3-fork", dedupeKey: "shared" }));
+    aggregator.add(record({ provider, sessionId: "elsewhere", dedupeKey: "own" }));
+    const [bucket] = aggregator.finish().buckets;
+    expect(bucket?.records).toBe(2);
+    expect(bucket?.t3CostUsd).toBeCloseTo(bucket!.costUsd / 2);
+  },
+);

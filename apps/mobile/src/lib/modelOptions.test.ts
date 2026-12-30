@@ -14,6 +14,7 @@ import {
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
+  serverConfigForCwd,
   type ModelOption,
 } from "./modelOptions";
 
@@ -65,7 +66,8 @@ describe("mobile model options", () => {
         },
       ],
     } as unknown as ServerConfig;
-    const optionsIn = (cwd: string) => buildModelOptions(config, null, undefined, null, false, cwd);
+    const optionsIn = (cwd: string) =>
+      buildModelOptions(serverConfigForCwd(config, cwd), null, undefined, null);
 
     expect(optionsIn("/workspace/one").map((option) => option.label)).toEqual(["Kiro workspace"]);
     expect(optionsIn("/workspace/two").map((option) => option.label)).toEqual(["Kiro global"]);

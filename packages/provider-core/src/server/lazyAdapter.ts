@@ -61,6 +61,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
   readonly hasNativeHistory?: boolean;
+  readonly hasReadSteers?: boolean;
   readonly loadModule: () => Promise<Module>;
   readonly create: (
     module: Module,
@@ -159,6 +160,16 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
               return yield* adapter.nativeHistory.capture(input);
             }),
           },
+        }
+      : {}),
+    // Asked right after a restart, before any session has loaded the adapter.
+    ...(options.hasReadSteers
+      ? {
+          readSteers: (input) =>
+            Cache.get(cache, "adapter").pipe(
+              Effect.flatMap((adapter) => adapter.readSteers?.(input) ?? Effect.succeed([])),
+              Effect.orElseSucceed(() => []),
+            ),
         }
       : {}),
     openSession: Effect.fn("ProviderAdapter.lazyOpenSession")(function* (input) {

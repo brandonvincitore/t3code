@@ -588,3 +588,28 @@ and the December scan-cache upgrade. The December built-in MCP policy also gates
 tool and prompt delivery when built-in access is disabled. Web, desktop, and
 mobile receive the shared upstream settings and reconnect changes while retaining
 their existing Kiro entry points.
+
+## December 29, 2026 (Chicago)
+
+The upstream cutoff is [`892d4ae7662460bcd1477fea8b35994b44fa885f`](https://github.com/pingdotgg/t3code/commit/892d4ae7662460bcd1477fea8b35994b44fa885f),
+committed December 30 at 00:58:03 UTC (December 29 at 18:58:03 CST).
+Fork main started at [`ae31d8bb25e900093896d6434a9a70726bf60a17`](https://github.com/brandonvincitore/t3code/commit/ae31d8bb25e900093896d6434a9a70726bf60a17)
+and refinement at [`98a4e988e2870d73ff4cc6b051725c3dfb291851`](https://github.com/brandonvincitore/t3code/commit/98a4e988e2870d73ff4cc6b051725c3dfb291851).
+Both retain their earlier ancestry and the source credits above. The comparison
+starts at the December 25 cutoff. The only upstream change inside
+`packages/provider-kiro` in that interval was build configuration.
+
+| Fork behavior | Upstream implementation at the cutoff | Integration |
+| --- | --- | --- |
+| Retry, handoff and wake delivery | [#66724](https://github.com/pingdotgg/t3code/pull/66724), [#68040](https://github.com/pingdotgg/t3code/pull/68040), [#62428](https://github.com/pingdotgg/t3code/pull/62428) | Use native command detection, compaction accounting and joined startup steers. Keep indexed wake reads, guarded fallback, and pending files. Budget the final combined prompt and defer context when the adapter confirms a bare command. |
+| Titles and native renames | [#68039](https://github.com/pingdotgg/t3code/pull/68039), [#68583](https://github.com/pingdotgg/t3code/pull/68583) | Use native agent fork names and referenced-thread titles. Keep manual and legacy names, first-completed-reply refinement for unresolved titles, and Kiro’s session, binding and rename ownership checks. |
+| Workflow cancellation and Stop | [#65350](https://github.com/pingdotgg/t3code/pull/65350), [#66409](https://github.com/pingdotgg/t3code/pull/66409) | Native linked cancellation follows restarts. Keep original run targeting and the optional restart flag with fallback for older peers. Preserve late-start cancellation, terminal events, Kiro workflow controls and stopped-turn credit receipts. |
+| Session persistence and rollback | [#66984](https://github.com/pingdotgg/t3code/pull/66984), [#65927](https://github.com/pingdotgg/t3code/pull/65927) | Native default-aware record comparison preserves unknown fields. Keep conditional Kiro writes and native CLI import, export, catch-up, lease, fork and recovery guards. Use deferred ACP startup where safe and retain synchronous replacement when Kiro or an active workflow needs it. |
+| ACP prompts, replay and forms | [#65542](https://github.com/pingdotgg/t3code/pull/65542), [#65574](https://github.com/pingdotgg/t3code/pull/65574), [#68755](https://github.com/pingdotgg/t3code/pull/68755) | Use native prompt ordering, replay attachments and field questions. Keep Kiro instruction receipts, native questions and approvals, and capability-gated Approve for Me. |
+| Policy, sign-in and MCP | [#66408](https://github.com/pingdotgg/t3code/pull/66408) and shared provider sessions | Apply managed installation rules to automatic repairs. Keep enterprise sign-in, host-owned credentials and separate built-in and gateway controls. User MCP tools retain instance and project scope. Disabled built-in access also suppresses prompt references and pauses launch notices. |
+| Reconnect and multi-device state | [#67352](https://github.com/pingdotgg/t3code/pull/67352), [#66790](https://github.com/pingdotgg/t3code/pull/66790), [#66246](https://github.com/pingdotgg/t3code/pull/66246) | Use native outage renewal, removal propagation and route selection alongside Kiro workspace revision checks and host-owned history. |
+
+Kiro retains project agents, skills, workspace models and effort, account-aware
+title pricing, Specs, Powers and Memory on their existing surfaces. Native usage
+attribution applies across duplicate transcript records. Model-bound context,
+Kiro credits, token counts and USD costs remain distinct.

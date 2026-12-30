@@ -26,6 +26,7 @@ import {
   toolDefinitionEdit,
   toolDefinitions,
   toolRemoval,
+  toolRemovalClearsRow,
   toolRemovalCopy,
   type ToolRow,
   type ToolsEnvironment,
@@ -179,7 +180,13 @@ function ServerSections(props: {
     const session = cell.failures.find((failure) => failure.signIn);
     if (isToolWriteAction(action)) {
       const write = () =>
-        run([environment], () => writeToolAction(action, row, [cell], toolCommands));
+        run(
+          [environment],
+          () => writeToolAction(action, row, [cell], toolCommands),
+          () => {
+            if (action === "remove" && toolRemovalClearsRow(row, [cell])) props.onRemoved();
+          },
+        );
       if (action === "remove") confirmRemoval([cell], [], write);
       else write();
       return;
@@ -424,7 +431,7 @@ function ServerSections(props: {
                         toolCommands,
                       ),
                     () => {
-                      if (removal.clearsRow) props.onRemoved();
+                      if (toolRemovalClearsRow(row, removal.cells)) props.onRemoved();
                     },
                   ),
               );
