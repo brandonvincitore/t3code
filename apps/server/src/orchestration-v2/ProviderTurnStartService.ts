@@ -2826,7 +2826,9 @@ export const layer: Layer.Layer<
         promptAttachments.length === 0 && userText === providerMessage.text
           ? groupedCommandName(userText)
           : undefined;
-      const mayRunBare = groupedCommand !== undefined && (yield* isCachedCommand(groupedCommand));
+      // Activation can advertise new commands. Read the cache only on the active session.
+      const mayRunBare =
+        groupedCommand === undefined ? Effect.succeed(false) : isCachedCommand(groupedCommand);
       const alone = { steers: [], promptText: userText, attachments: promptAttachments };
       const readPrompt =
         attempt.reason === "initial" &&
@@ -2845,6 +2847,40 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => alone),
             )
           : Effect.succeed(alone);
+      const filesForPrompt = (
+        retry: typeof providerMessage.attachments,
+        switched: typeof providerMessage.attachments,
+        files: typeof providerMessage.attachments,
+      ) =>
+        slashCommand
+          ? []
+          : mergeFiles(retry, switched).filter(
+              (missed) => !files.some((current) => current.id === missed.id),
+            );
+      const fitsFreshSession = Effect.fn("ProviderTurnStartService.fitsFreshSession")(function* (
+        resumed: OrchestrationV2ProviderThread,
+        retryFiles: typeof providerMessage.attachments,
+        prompt: Effect.Success<typeof readPrompt>,
+      ) {
+        const freshThread = { ...resumed, nativeThreadRef: null };
+        const freshContext = handoffContextForThread(freshThread);
+        const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
+        const freshHandoffs = withRecoveryHandoff(handoff);
+        return yield* deliverContextHandoffs({
+          handoffs: freshHandoffs,
+          providerThread: freshThread,
+          budget: freshContext.budgetWithAttachments(
+            filesForPrompt(retryFiles, yield* switchFiles(freshHandoffs), prompt.attachments),
+            prompt.promptText,
+            prompt.attachments,
+          ),
+          alreadyDeliveredItemIds: freshContext.deliveredItemIds,
+          persist: () => Effect.void,
+        }).pipe(
+          Effect.as(true),
+          Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
+        );
+      });
       let bareOnly = false;
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
@@ -3360,15 +3396,9 @@ export const layer: Layer.Layer<
           const starting =
             handoffs.length || resumedRetryHandoff.handoffs.length ? yield* readPrompt : alone;
           const retryFiles = resumedRetryHandoff.attachments;
-          const filesForBudget = (switched: typeof providerMessage.attachments) =>
-            slashCommand
-              ? []
-              : mergeFiles(retryFiles, switched).filter(
-                  (missed) => !starting.attachments.some((current) => current.id === missed.id),
-                );
           const budget = yield* Effect.cached(
             context.budgetWithAttachments(
-              filesForBudget(yield* originalFiles),
+              filesForPrompt(retryFiles, yield* originalFiles, starting.attachments),
               starting.promptText,
               starting.attachments,
             ),
@@ -3386,27 +3416,10 @@ export const layer: Layer.Layer<
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
           if (fits) return resumed.success;
-          const freshThread = { ...resumed.success, nativeThreadRef: null };
-          const freshContext = handoffContextForThread(freshThread);
-          const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
-          const freshHandoffs = withRecoveryHandoff(handoff);
-          const fitsFresh = yield* deliverContextHandoffs({
-            handoffs: freshHandoffs,
-            providerThread: freshThread,
-            budget: freshContext.budgetWithAttachments(
-              filesForBudget(yield* switchFiles(freshHandoffs)),
-              starting.promptText,
-              starting.attachments,
-            ),
-            alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            persist: () => Effect.void,
-          }).pipe(
-            Effect.as(true),
-            Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
-          );
+          const fitsFresh = yield* fitsFreshSession(resumed.success, retryFiles, starting);
           // A cached command may have disappeared. Keep prompt fallback viable when possible.
           if (!fitsFresh || (yield* hasPendingWork(resumed.success))) {
-            bareOnly = mayRunBare && starting.steers.length === 0;
+            bareOnly = starting.steers.length === 0 && (yield* mayRunBare);
             if (!fitsFresh || bareOnly) return resumed.success;
             return yield* failForPendingWork;
           }
@@ -3549,8 +3562,6 @@ export const layer: Layer.Layer<
         effectiveHandoffs === handoffs
           ? yield* originalFiles
           : yield* switchFiles(effectiveHandoffs);
-      const pendingAttachments = (retry: typeof retryHandoff) =>
-        mergeFiles(retry.attachments, handedOffAttachments);
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
@@ -3571,7 +3582,8 @@ export const layer: Layer.Layer<
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
-        pendingAttachments(retryHandoff).length > 0 ||
+        retryHandoff.attachments.length > 0 ||
+        handedOffAttachments.length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
         noteContinuation;
@@ -3620,7 +3632,7 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: run.startedAt ?? now,
       };
-      const runningAttempt: OrchestrationV2RunAttempt = {
+      let runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
@@ -3838,18 +3850,15 @@ export const layer: Layer.Layer<
           const unstoredHandoffIds = new Set(retryHandoffIds);
           const ownText = turnInput.resume ? userText : turnInput.message.text;
           const canRunBare =
-            mayRunBare &&
             !turnInput.resume &&
             !compact &&
             turnInput.message.attachments.length === 0 &&
-            ownText === providerMessage.text;
+            ownText === providerMessage.text &&
+            (yield* mayRunBare);
           const files = turnInput.resume ? promptAttachments : turnInput.message.attachments;
-          const missedAttachments =
-            compact || slashCommand
-              ? []
-              : pendingAttachments(retryHandoff).filter(
-                  (missed) => !files.some((current) => current.id === missed.id),
-                );
+          const missedAttachments = compact
+            ? []
+            : filesForPrompt(retryHandoff.attachments, handedOffAttachments, files);
           // Startup steers may have changed the request since resume checked the history budget.
           const budget =
             deliveryTarget.handoffContext === resumedHandoffContext &&
@@ -4071,8 +4080,11 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      // The start, not the resume, found the native session gone (resume was skipped for a loaded
-      // thread), and nothing was prompted. Recover as a failed resume does, within this run.
+      // Re-read after startup so edits and cancellations are honored. When only a bare command
+      // fits this session, leave steers arriving after preflight queued for their own delivery.
+      const prompt = bareOnly ? alone : yield* readPrompt;
+      // Before any prompt reaches the adapter, the resumed session can be lost or a newly
+      // joined steer can exhaust its budget. Both can recover within this run.
       const recoverLostNativeSession = Effect.fn(
         "ProviderTurnStartService.recoverLostNativeSession",
       )(
@@ -4080,20 +4092,37 @@ export const layer: Layer.Layer<
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           error: ProviderAdapter.ProviderAdapterError,
         ) {
+          const steerExceededBudget =
+            resumedHandoffContext !== undefined &&
+            prompt.steers.length > 0 &&
+            error._tag === "ProviderAdapterTurnStartError" &&
+            error.refusedBeforePrompt !== true &&
+            Predicate.isTagged(error.cause, "ContextHandoffBudgetError");
           if (
             resumeFellBack ||
             requireExistingSession ||
-            !nativeSessionLoadFailed(error) ||
+            (!steerExceededBudget && !nativeSessionLoadFailed(error)) ||
             outcomeUnknown(error) ||
-            !(yield* isCurrentAttemptInStatus("running")) ||
-            (yield* hasPendingWork(runningProviderThread))
+            (steerExceededBudget &&
+              !(yield* fitsFreshSession(
+                runningProviderThread,
+                retryHandoff.attachments,
+                prompt,
+              ))) ||
+            !(yield* isCurrentAttemptInStatus("running"))
           )
             return undefined;
+          if (yield* hasPendingWork(runningProviderThread)) {
+            if (steerExceededBudget) return yield* new ContextHandoffBackgroundWorkError();
+            return undefined;
+          }
           yield* Effect.logWarning("Recovering provider context in a fresh native session", {
             driver: session.driver,
             providerThreadId: providerThread.id,
             runId,
-            reason: "native_session_lost_on_start",
+            reason: steerExceededBudget
+              ? "handoff_budget_exhausted"
+              : "native_session_lost_on_start",
             errorTag: error._tag,
           });
           const replacement = yield* session.ensureThread({
@@ -4122,6 +4151,10 @@ export const layer: Layer.Layer<
             contextUsage: freshContext.handoffUsage,
             updatedAt: yield* DateTime.now,
           };
+          const recoveredAttempt = {
+            ...runningAttempt,
+            nativeThreadId: replacement.nativeThreadRef.nativeId,
+          };
           const { handoff, turnItem, events: recoveryEventList } = yield* recoveryRecords();
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
@@ -4136,13 +4169,7 @@ export const layer: Layer.Layer<
                     ? []
                     : [{ type: "turn-item.updated" as const, payload: turnItem }]),
                   { type: "provider-thread.updated" as const, payload: recoveredThread },
-                  {
-                    type: "run-attempt.updated" as const,
-                    payload: {
-                      ...runningAttempt,
-                      nativeThreadId: replacement.nativeThreadRef.nativeId,
-                    },
-                  },
+                  { type: "run-attempt.updated" as const, payload: recoveredAttempt },
                 ],
                 (event) =>
                   Effect.map(
@@ -4162,6 +4189,7 @@ export const layer: Layer.Layer<
             ],
           });
           if (!recoveryWrite.committed) return undefined;
+          runningAttempt = recoveredAttempt;
           resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
           const freshRetry = yield* prepareRetryHandoff(freshContext);
@@ -4196,9 +4224,6 @@ export const layer: Layer.Layer<
         !bufferedWake && carriesPendingContext
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
-      // Re-read after startup so edits and cancellations are honored. When only a bare command
-      // fits this session, leave steers arriving after preflight queued for their own delivery.
-      const prompt = bareOnly ? alone : yield* readPrompt;
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -4208,7 +4233,10 @@ export const layer: Layer.Layer<
         rootNode: runningRootNode,
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },
-        attempt: runningAttempt,
+        // Finalization must keep the native id committed by a recovery during startTurn.
+        get attempt() {
+          return runningAttempt;
+        },
         attemptId: attempt.id,
         baseline: providerSessions.holdForTurnStart(
           {

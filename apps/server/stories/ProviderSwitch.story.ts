@@ -1244,6 +1244,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   it.effect(
     "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
+      const advertised = Thread.ref("command-advertised-on-resume");
       const full = Thread.ref("steer-needs-fresh-thread");
       const largeSteer = Thread.ref("steer-exceeds-window");
       const tight = Thread.ref("grouped-command-small-window");
@@ -1254,11 +1255,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       const steered = Thread.ref("grouped-command-with-startup-steer");
       const dropped = Thread.ref("dropped-file-before-command");
       const switched = Thread.ref("dropped-file-before-switch");
+      const commands: string[] = [];
       const withCommands = Story.make({
         name: "provider-switch-grouped-commands",
         defaultModel: codexModel,
         providers: {
-          codex: { driver: "opencode", commands: ["git/hello"], scriptResumeThread: true },
+          codex: { driver: "opencode", commands, scriptResumeThread: true },
           claude: {
             driver: "claudeAgent",
             commands: ["git/hello"],
@@ -1273,7 +1275,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         ProviderRegistry.ProviderRegistry,
         Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
           ...registry,
-          getProviders: Effect.succeed(
+          getProviders: Effect.sync(() =>
             [codexModel, claudeModel].map(({ instanceId }) => ({
               instanceId,
               driver: ProviderDriverKind.make("opencode"),
@@ -1284,7 +1286,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
               auth: { status: "authenticated" as const },
               checkedAt: "2026-12-25T00:00:00.000Z",
               models: [],
-              slashCommands: [{ name: "git/hello" }, { name: "git/removed" }],
+              slashCommands: [...commands, "git/removed"].map((name) => ({ name })),
               skills: [],
             })),
           ),
@@ -1339,6 +1341,19 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
         ] as const;
       return withCommands(
+        Story.runningTurn(advertised, "Unsent request"),
+        Story.emit(Provider.turnInterrupted(advertised, { promptDropped: true })),
+        Story.emit(Provider.streamEnded(advertised)),
+        Story.when(Thread.send(advertised, "/git/hello WORLD")),
+        Story.call(codex.resumeThread, { threadId: advertised }),
+        Story.projection(advertised, () => {
+          commands.push("git/hello");
+        }),
+        Story.succeed(codex.resumeThread),
+        ...turn(advertised, codex, { text: "/git/hello WORLD" }),
+        Story.when(Thread.send(advertised, "Continue")),
+        ...turn(advertised, codex, { text: /Unsent request[\s\S]*Continue$/ }),
+
         Story.runningTurn(full, "Fill the context window"),
         Story.emit(Provider.turnRunning(full, 195_000)),
         Story.emit(Provider.turnCompleted(full)),
