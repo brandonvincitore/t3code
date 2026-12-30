@@ -845,7 +845,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
     error: ProviderAdapter.ProviderAdapterError,
   ) => Effect.Effect<
-    OrchestrationV2ProviderThread | undefined,
+    | {
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly start: Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+      }
+    | undefined,
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
@@ -3061,7 +3065,9 @@ export const layer: Layer.Layer<
                               Effect.flatMap((recovered) =>
                                 recovered === undefined
                                   ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
+                                  : Ref.set(latestProviderThread, recovered.providerThread).pipe(
+                                      Effect.andThen(recovered.start),
+                                    ),
                               ),
                             ),
                     ),

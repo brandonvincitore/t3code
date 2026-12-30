@@ -4156,6 +4156,8 @@ export const layer: Layer.Layer<
             nativeThreadId: replacement.nativeThreadRef.nativeId,
           };
           const { handoff, turnItem, events: recoveryEventList } = yield* recoveryRecords();
+          resumeFellBack = true;
+          const freshRetry = yield* prepareRetryHandoff(freshContext);
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
             runId: run.id,
@@ -4190,9 +4192,7 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           runningAttempt = recoveredAttempt;
-          resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
-          const freshRetry = yield* prepareRetryHandoff(freshContext);
           deliveryTarget = {
             providerThread: recoveredThread,
             handoffContext: freshContext,
@@ -4204,9 +4204,12 @@ export const layer: Layer.Layer<
             providerThread: recoveredThread,
             nativeThreadHasTurns: false,
           };
-          if (bufferedWake) yield* session.startTurn(recoveredInput);
-          else yield* startWithHandoffs(recoveredInput);
-          return recoveredThread;
+          return {
+            providerThread: recoveredThread,
+            start: bufferedWake
+              ? session.startTurn(recoveredInput)
+              : startWithHandoffs(recoveredInput),
+          };
         },
         Effect.mapError((cause) =>
           cause._tag === "ProviderAdapterTurnStartError"
