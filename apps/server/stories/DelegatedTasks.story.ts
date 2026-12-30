@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -864,12 +866,20 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
-  it.effect(
-    "retries a delegated completion wake after backoff when the delivery run fails before its prompt lands",
-    () => {
+  it.effect.each(["codex", "kiro"] as const)(
+    "retries a delegated completion wake after backoff when the delivery run fails before its prompt lands (%s)",
+    (driver) => {
       const parent = Thread.ref("wake-retry-parent");
       const child = Thread.ref("wake-retry-child");
-      const startStory = Story.make({ name: "delegated-wake-start-retry" });
+      const startStory = Story.make({
+        name: "delegated-wake-start-retry",
+        ...(driver === "kiro"
+          ? {
+              providers: { kiro: { driver } },
+              defaultModel: { instanceId: ProviderInstanceId.make(driver), model: "auto" },
+            }
+          : {}),
+      });
       return startStory(
         Story.runningTurn(parent, "Delegate work"),
         Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
@@ -881,7 +891,18 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         // First wake run fails before the provider accepts the prompt.
         Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-        Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+        Story.fail(
+          Provider.startTurn,
+          driver === "kiro"
+            ? Provider.startError(
+                new ProviderAdapterProtocolError({
+                  driver: ProviderDriverKind.make(driver),
+                  reason: "previous_turn_active",
+                  detail: "transient session busy",
+                }),
+              )
+            : Provider.startError("transient session busy", { refusedBeforePrompt: true }),
+        ),
 
         // Still claimed (not falsely marked delivered) while waiting for backoff.
         Story.runs(parent, ["completed", "failed"]),
@@ -905,6 +926,33 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect("keeps a delegated wake when native acceptance follows a lost start response", () => {
+    const parent = Thread.ref("wake-late-parent");
+    const child = Thread.ref("wake-late-child");
+    const lateStory = Story.make({
+      name: "delegated-wake-late-start",
+      providers: { codex: { driver: "codex", announceBeforePrompt: true } },
+    });
+    return lateStory(
+      Story.runningTurn(parent, "Delegate work"),
+      Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /Run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+      Story.fail(Provider.startTurn, Provider.startError("lost response")),
+      Story.advance("5 seconds"),
+      Story.runs(parent, ["completed", "running"]),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+      }),
+    );
+  });
 
   it.effect(
     "stops retrying a delegated completion wake after the retry budget is exhausted",
@@ -1063,7 +1111,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
                   Story.emit(Provider.assistantMessage(sibling, "LINT_PASSED")),
                   Story.emit(Provider.turnCompleted(sibling)),
                   Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-                  Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+                  Story.fail(
+                    Provider.startTurn,
+                    Provider.startError("transient session busy", { refusedBeforePrompt: true }),
+                  ),
                   Story.advance("5 seconds"),
                   Story.turnStarts(parent, /CHECKS_PASSED[^]*LINT_PASSED/),
                 ]

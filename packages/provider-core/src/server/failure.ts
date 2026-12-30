@@ -70,7 +70,7 @@ export const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.isTagged(error, "ProviderAdapterProtocolError") &&
     Predicate.hasProperty(error, "reason") &&
-    error.reason === "attachment_unreadable") ||
+    (error.reason === "attachment_unreadable" || error.reason === "previous_turn_active")) ||
   (Predicate.isTagged(error, "ProviderAdapterProtocolError") &&
     Predicate.hasProperty(error, "driver") &&
     error.driver === "claudeAgent" &&

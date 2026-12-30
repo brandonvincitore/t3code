@@ -20,7 +20,10 @@ describe("Spec: Provider Sessions", () => {
       // Second turn fails to start without closing the session; third turn must resume natively again.
       Story.when(Thread.send(t1, "second")),
       Story.call(Provider.startTurn, { threadId: t1, text: "second" }),
-      Story.fail(Provider.startTurn, Provider.startError("transient start failure")),
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError("transient start failure", { refusedBeforePrompt: true }),
+      ),
       Story.runs(t1, ["completed", "failed"]),
 
       Story.when(Thread.send(t1, "third")),
