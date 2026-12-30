@@ -2716,6 +2716,71 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((records) => records.runs))
           : Effect.succeed(projection.runs),
       );
+      const switchFiles = Effect.fn("ProviderTurnStartService.switchFiles")(function* (
+        pending: ReadonlyArray<OrchestrationV2ContextHandoff>,
+      ) {
+        // A provider switch hands history over as text only, so files from a request another
+        // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
+        // prompt.
+        const deliveryRuns = pending.length === 0 ? [] : yield* handoffRuns;
+        const unansweredRunIds = new Set(
+          pending.flatMap((handoff) => {
+            if (
+              handoff.threadId !== projection.thread.id ||
+              handoff.toProviderThreadId !== providerThread.id
+            )
+              return [];
+            // Merge-back ranges number another thread's runs, so only this thread's provider
+            // threads count. The destination's own answers still end what is owed.
+            const covered = deliveryRuns.filter(
+              (source) =>
+                source.ordinal >= handoff.coveredRunOrdinals.from &&
+                source.ordinal <= handoff.coveredRunOrdinals.to &&
+                source.ordinal < run.ordinal &&
+                source.providerThreadId !== null &&
+                (source.providerThreadId === providerThread.id ||
+                  handoff.fromProviderThreadIds.includes(source.providerThreadId)),
+            );
+            const lastAnswered = Math.max(
+              0,
+              ...covered
+                .filter(
+                  (source) =>
+                    source.status === "completed" &&
+                    !unpromptedMessageIds.has(source.userMessageId),
+                )
+                .map((source) => source.ordinal),
+            );
+            return covered
+              .filter(
+                (source) =>
+                  source.providerThreadId !== providerThread.id &&
+                  (source.status === "failed" || source.status === "interrupted") &&
+                  source.ordinal > lastAnswered,
+              )
+              .map((source) => source.id);
+          }),
+        );
+        return unansweredRunIds.size === 0
+          ? []
+          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+              .filter(
+                (item) =>
+                  item.type === "user_message" &&
+                  item.runId !== null &&
+                  unansweredRunIds.has(item.runId),
+              )
+              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+      });
+      const originalFiles = yield* Effect.cached(switchFiles(handoffs));
+      const mergeFiles = (
+        retry: typeof providerMessage.attachments,
+        switched: typeof providerMessage.attachments,
+      ) =>
+        [...retry, ...switched].filter(
+          (attachment, index, all) =>
+            all.findIndex((other) => other.id === attachment.id) === index,
+        );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
           const runs = yield* handoffRuns;
@@ -3405,9 +3470,16 @@ export const layer: Layer.Layer<
           resumedRetryHandoff = yield* prepareRetryHandoff(context);
           const starting =
             handoffs.length || resumedRetryHandoff.handoffs.length ? yield* readPrompt : alone;
+          const retryFiles = resumedRetryHandoff.attachments;
+          const filesForBudget = (switched: typeof providerMessage.attachments) =>
+            slashCommand
+              ? []
+              : mergeFiles(retryFiles, switched).filter(
+                  (missed) => !starting.attachments.some((current) => current.id === missed.id),
+                );
           const budget = yield* Effect.cached(
             context.budgetWithAttachments(
-              resumedRetryHandoff.attachments,
+              filesForBudget(yield* originalFiles),
               starting.promptText,
               starting.attachments,
             ),
@@ -3426,19 +3498,16 @@ export const layer: Layer.Layer<
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
           if (fits) return resumed.success;
-          if (mayRunBare && starting.steers.length === 0) {
-            bareOnly = true;
-            return resumed.success;
-          }
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
           const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
+          const freshHandoffs = withRecoveryHandoff(handoff);
           const fitsFresh = yield* deliverContextHandoffs({
             t3McpAvailable,
-            handoffs: withRecoveryHandoff(handoff),
+            handoffs: freshHandoffs,
             providerThread: freshThread,
             budget: freshContext.budgetWithAttachments(
-              resumedRetryHandoff.attachments,
+              filesForBudget(yield* switchFiles(freshHandoffs)),
               starting.promptText,
               starting.attachments,
             ),
@@ -3448,8 +3517,12 @@ export const layer: Layer.Layer<
             Effect.as(true),
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
-          if (!fitsFresh) return resumed.success;
-          if (yield* hasPendingWork(resumed.success)) return yield* failForPendingWork;
+          // A cached command may have disappeared. Keep prompt fallback viable when possible.
+          if (!fitsFresh || (yield* hasPendingWork(resumed.success))) {
+            bareOnly = mayRunBare && starting.steers.length === 0;
+            if (!fitsFresh || bareOnly) return resumed.success;
+            return yield* failForPendingWork;
+          }
         }
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
@@ -3587,63 +3660,12 @@ export const layer: Layer.Layer<
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      // A provider switch hands history over as text only, so files from a request another
-      // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
-      // prompt.
-      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
-      const unansweredRunIds = new Set(
-        effectiveHandoffs.flatMap((handoff) => {
-          if (
-            handoff.threadId !== projection.thread.id ||
-            handoff.toProviderThreadId !== providerThread.id
-          )
-            return [];
-          // Merge-back ranges number another thread's runs, so only this thread's provider
-          // threads count. The destination's own answers still end what is owed.
-          const covered = deliveryRuns.filter(
-            (source) =>
-              source.ordinal >= handoff.coveredRunOrdinals.from &&
-              source.ordinal <= handoff.coveredRunOrdinals.to &&
-              source.ordinal < run.ordinal &&
-              source.providerThreadId !== null &&
-              (source.providerThreadId === providerThread.id ||
-                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
-          );
-          const lastAnswered = Math.max(
-            0,
-            ...covered
-              .filter(
-                (source) =>
-                  source.status === "completed" && !unpromptedMessageIds.has(source.userMessageId),
-              )
-              .map((source) => source.ordinal),
-          );
-          return covered
-            .filter(
-              (source) =>
-                source.providerThreadId !== providerThread.id &&
-                (source.status === "failed" || source.status === "interrupted") &&
-                source.ordinal > lastAnswered,
-            )
-            .map((source) => source.id);
-        }),
-      );
       const handedOffAttachments =
-        unansweredRunIds.size === 0
-          ? []
-          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
-              .filter(
-                (item) =>
-                  item.type === "user_message" &&
-                  item.runId !== null &&
-                  unansweredRunIds.has(item.runId),
-              )
-              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+        effectiveHandoffs === handoffs
+          ? yield* originalFiles
+          : yield* switchFiles(effectiveHandoffs);
       const pendingAttachments = (retry: typeof retryHandoff) =>
-        [...retry.attachments, ...handedOffAttachments].filter(
-          (attachment, index, all) =>
-            all.findIndex((other) => other.id === attachment.id) === index,
-        );
+        mergeFiles(retry.attachments, handedOffAttachments);
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;

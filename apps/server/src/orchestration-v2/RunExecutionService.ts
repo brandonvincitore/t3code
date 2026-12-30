@@ -782,6 +782,8 @@ function isStorageUnavailable(cause: Cause.Cause<unknown>): boolean {
   return false;
 }
 
+const isProviderTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
   RunExecutionIngestError,
@@ -3717,6 +3719,11 @@ export const layer: Layer.Layer<
               const failBeforeNativeStart = Effect.fn("RunExecutionService.failBeforeNativeStart")(
                 function* (cause: Cause.Cause<unknown>) {
                   yield* Fiber.interrupt(providerEventFiber);
+                  const error = Cause.squash(cause);
+                  const dropped =
+                    isProviderTurnStartError(error) && error.refusedBeforePrompt === true;
+                  const completedAt = yield* DateTime.now;
+                  const turn = owner.turn;
                   yield* writeFinalRunEvents({
                     run: input.run,
                     rootNode: input.rootNode,
@@ -3728,10 +3735,25 @@ export const layer: Layer.Layer<
                       expectedStatus: "running",
                     },
                     openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
-                    terminal: makeFailedTerminalEvent(
-                      makeProviderFailure({ cause: Cause.squash(cause), class: "provider_error" }),
-                      (yield* Ref.get(latestTurnItemOrdinal)) + 1,
-                    ),
+                    // A running snapshot can precede a refusal during live command discovery.
+                    ...(dropped && turn !== undefined
+                      ? {
+                          abandonedProviderTurn: {
+                            ...turn,
+                            status: "failed" as const,
+                            completedAt,
+                            promptDropped: true as const,
+                          },
+                        }
+                      : {}),
+                    terminal: {
+                      ...makeFailedTerminalEvent(
+                        makeProviderFailure({ cause: error, class: "provider_error" }),
+                        (yield* Ref.get(latestTurnItemOrdinal)) + 1,
+                      ),
+                      ...(dropped ? { promptDropped: true as const } : {}),
+                    },
+                    completedAt,
                     failureItemPersisted: false,
                     refreshAfterTurn,
                   }).pipe(
@@ -3773,9 +3795,10 @@ export const layer: Layer.Layer<
                 ),
                 Effect.catchCause((cause) =>
                   Effect.gen(function* () {
+                    const error = Cause.squash(cause);
                     if (
-                      !(yield* Deferred.isDone(owner.accepted)) &&
-                      refusedBeforePrompt(Cause.squash(cause))
+                      (isProviderTurnStartError(error) && error.refusedBeforePrompt === true) ||
+                      (!(yield* Deferred.isDone(owner.accepted)) && refusedBeforePrompt(error))
                     )
                       return yield* failBeforeNativeStart(cause);
                     // A failed response is not proof that native work never started.

@@ -419,6 +419,8 @@ function renderOpenCodeCompactionTail(messages: ReadonlyArray<OpenCodeMessageWit
 // Metadata on the compacted copy's tail message naming the session it was copied from; earlier
 // turns' message ids live there, since a fork gives every message a new id.
 const OPENCODE_COMPACTED_FROM = "t3CompactedFrom";
+const isProviderTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+
 const isCompactionSource = Schema.is(
   Schema.Struct({
     id: Schema.String,
@@ -5278,15 +5280,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   Effect.onError(() =>
                     state !== undefined && wake != null ? stopWake(state, wake) : Effect.void,
                   ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterTurnStartError({
-                        driver: OPENCODE_PROVIDER,
-                        threadId: turnInput.threadId,
-                        providerThreadId: turnInput.providerThread.id,
-                        runId: turnInput.runId,
-                        cause,
-                      }),
+                  Effect.mapError((cause) =>
+                    isProviderTurnStartError(cause)
+                      ? cause
+                      : new ProviderAdapter.ProviderAdapterTurnStartError({
+                          driver: OPENCODE_PROVIDER,
+                          threadId: turnInput.threadId,
+                          providerThreadId: turnInput.providerThread.id,
+                          runId: turnInput.runId,
+                          cause,
+                        }),
                   ),
                 );
               }),
