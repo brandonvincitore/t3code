@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   type ConversationOptions,
   pickDraftModel,
+  withConversationDefault,
   withRememberedModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
@@ -164,8 +165,11 @@ export function useThreadPicks(ref: ThreadRef | null) {
       : NO_PROJECT,
   );
   const draftSelection = queuedEdit ? pinnedQueuedEditModel(queuedEdit) : settings.modelSelection;
+  const projectDefault = draftProjectId
+    ? projectSettingsOf(config, project).defaultModelSelection
+    : null;
   const selection: ModelSelection | null =
-    draftSelection ??
+    withConversationDefault(draftSelection, projectDefault) ??
     (queuedEdit ? (shell?.modelSelection ?? queuedEdit.modelSelection) : null) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
@@ -182,9 +186,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     selection,
     draftSelection,
     conversationOptions: queuedEdit ? queuedEdit.conversationOptions : settings.conversationOptions,
-    storedModel: () =>
-      shell?.modelSelection ??
-      (draftProjectId ? projectSettingsOf(config, project).defaultModelSelection : null),
+    storedModel: () => shell?.modelSelection ?? projectDefault,
     current,
     runtimeMode:
       settings.runtimeMode ??

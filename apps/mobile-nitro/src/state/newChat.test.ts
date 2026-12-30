@@ -93,8 +93,8 @@ vi.mock("./threads.ts", () => ({
       Atom.make(threadId === "sent" ? {} : null),
   },
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
-    threadId === "unsent"
-      ? unsentSettings
+    threadId === "unsent" || threadId === "moved"
+      ? savedSettings(threadId)
       : threadId === "unpicked"
         ? Atom.make({})
         : threadId === "picked"
@@ -129,7 +129,9 @@ const lastUsed = {
   model: "fable",
   options: [{ id: "effort", value: "max" }],
 };
-const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const savedSettings = Atom.family((_threadId: string) =>
+  Atom.make<object>({}).pipe(Atom.keepAlive),
+);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -138,6 +140,7 @@ const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
 beforeEach(() => {
   enqueueNewChat.mockClear();
+  saved.config = null;
   beginNewChatFromPullRequest({
     environmentId: EnvironmentId.make("env"),
     projectId: ProjectId.make("project"),
@@ -173,7 +176,7 @@ it("reopens only the unsent draft and leaves its content on its environment when
   drafts.setNewChatTarget(fresh, { runtimeMode: "approval-required", attachments: [] });
   expect(pending()).toMatchObject([{ title: "Typed offline", draft: fresh }]);
   await restoreUnsentNewChats();
-  expect(appAtomRegistry.get(unsentSettings)).toEqual({
+  expect(appAtomRegistry.get(savedSettings("unsent"))).toEqual({
     modelSelection: { instanceId: "claude", model: "haiku" },
     runtimeMode: "approval-required",
   });
@@ -205,25 +208,51 @@ it("moves a removed checkout's unsent chat, files included, to one on another ma
   const chat = {
     ...appAtomRegistry.get(newChatDraftAtom)!,
     ...from,
-    threadId: ThreadId.make("unpicked"),
+    threadId: ThreadId.make("moved"),
     baseBranch: "release",
   };
   appAtomRegistry.set(newChatDraftAtom, chat);
-  drafts.setComposerDraftText("env:unpicked", "Fix the login");
-  drafts.setNewChatTarget(chat, { runtimeMode: "approval-required", attachments: [photo] });
+  const effort = { id: "reasoningEffort", value: "high" };
+  const on = { id: "memoryReflection", value: "on" };
+  const off = { id: "memoryReflection", value: "off" };
+  const model = { instanceId: ProviderInstanceId.make("kiro"), model: "auto" };
+  saved.config = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { kiro: { driver: "kiro", enabled: true } },
+      defaultModelSelection: { ...model, options: [off] },
+    },
+    providers: [provider("kiro", "auto")],
+  };
+  drafts.setComposerDraftText("env:moved", "Fix the login");
+  drafts.setNewChatTarget(chat, {
+    runtimeMode: "approval-required",
+    attachments: [photo],
+    modelSelection: { ...model, options: [effort, on] },
+    conversationOptions: { [model.instanceId]: [on] },
+  });
 
   await moveUnsentNewChats(from, to);
 
   const moved = { ...chat, ...to, baseBranch: null };
-  expect(drafts.readComposerDraft("other:unpicked")).toEqual({
+  expect(drafts.readComposerDraft("other:moved")).toEqual({
     text: "Fix the login",
     records: [],
     newChat: moved,
-    newChatPicks: { runtimeMode: "approval-required", attachments: [photo] },
+    newChatPicks: {
+      runtimeMode: "approval-required",
+      attachments: [photo],
+      modelSelection: { ...model, options: [effort] },
+    },
   });
-  expect(moveDraftAttachments).toHaveBeenCalledWith("env:unpicked", "other:unpicked", "other");
-  expect(drafts.readComposerDraft("env:unpicked")).toEqual({ text: "", records: [] });
+  expect(moveDraftAttachments).toHaveBeenCalledWith("env:moved", "other:moved", "other");
+  expect(drafts.readComposerDraft("env:moved")).toEqual({ text: "", records: [] });
   expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(moved);
+  await send({ threadId: "moved" });
+  expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual({
+    ...model,
+    options: [effort, off],
+  });
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

@@ -63,6 +63,7 @@ import {
 import {
   modelOptionsForMemory,
   modelSelectionForMemory,
+  withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
@@ -362,6 +363,27 @@ export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previe
 
 export function composerFileNeedsReattach(file: ComposerFileAttachment): boolean {
   return file.file === null && file.uploadedAttachmentId === undefined;
+}
+
+function selectionsForMemory(selections: ComposerThreadDraftState["modelSelectionByProvider"]) {
+  return Object.fromEntries(
+    Object.entries(selections).flatMap(([key, selection]) =>
+      selection ? [[key, modelSelectionForMemory(selection)] as const] : [],
+    ),
+  );
+}
+
+function retargetComposerDraft(
+  draft: ComposerThreadDraftState,
+  from: EnvironmentId | undefined,
+  to: EnvironmentId,
+): ComposerThreadDraftState {
+  const next = clearStaleFileUploadMetadata(draft, to);
+  if (from === to) return next;
+  const modelSelectionByProvider = selectionsForMemory(draft.modelSelectionByProvider);
+  return Equal.equals(draft.modelSelectionByProvider, modelSelectionByProvider)
+    ? next
+    : { ...next, modelSelectionByProvider };
 }
 
 /** Strips upload ids another environment owns; local bytes re-upload, byte-less files need reattaching. */
@@ -1498,7 +1520,7 @@ export function deriveEffectiveComposerModelState(input: {
         activeSelection.model,
       ))
     : baseModel;
-  // Base options belong to the base model, so a draft pick of another model gets none of them.
+  // Model-specific options stay with the base model. Reflection follows the instance.
   const draftPick = activeSelection ?? requestedDraft;
   const draftPicksOtherModel =
     !!draftPick?.model && !!baseSelection && !isSameModel(input, draftPick, baseSelection);
@@ -1513,7 +1535,7 @@ export function deriveEffectiveComposerModelState(input: {
       source?.options?.length &&
       isSameModel(input, source, { instanceId: selectedInstanceId, model: selectedModel })
     ) {
-      return { ...options, [selectedInstanceId]: source.options };
+      return { ...options, [selectedInstanceId]: modelOptionsForMemory(source.options) };
     }
     return options;
   };
@@ -1530,10 +1552,21 @@ export function deriveEffectiveComposerModelState(input: {
       : null,
   );
 
-  return {
-    selectedModel,
-    modelOptions: draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null,
-  };
+  let modelOptions: ProviderOptionSelectionsByProvider | null =
+    draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null;
+  if (selectedInstanceId && instanceSelection && baseSelection) {
+    const pick = withStoredModelOptions(
+      instanceSelection,
+      baseSelection,
+      undefined,
+      storedIsShownModel,
+    );
+    if (pick.options) {
+      modelOptions ??= {};
+      modelOptions[selectedInstanceId] = pick.options;
+    }
+  }
+  return { selectedModel, modelOptions };
 }
 
 interface InstanceModel {
@@ -2019,7 +2052,7 @@ function removeDraftThreadReferences(
       ([, draftThreadKey]) => draftThreadKey !== threadKey,
     ),
   ) as Record<string, string>;
-  const { [threadKey]: _removedDraftThread, ...restDraftThreadsByThreadKey } =
+  const { [threadKey]: removedDraftThread, ...restDraftThreadsByThreadKey } =
     state.draftThreadsByThreadKey;
   const { [threadKey]: removedComposerDraft, ...restDraftsByThreadKey } = state.draftsByThreadKey;
   if (composerDestination && removedComposerDraft) {
@@ -2033,8 +2066,9 @@ function removeDraftThreadReferences(
         }
       }
     }
-    restDraftsByThreadKey[destinationKey] = clearStaleFileUploadMetadata(
+    restDraftsByThreadKey[destinationKey] = retargetComposerDraft(
       removedComposerDraft,
+      removedDraftThread?.environmentId,
       composerDestination.environmentId,
     );
   } else {
@@ -2783,11 +2817,7 @@ function normalizeCurrentPersistedComposerDraftStoreState(
     );
     stickyActiveProvider = normalizeProviderInstanceId(normalizedPersistedState.stickyProvider);
   }
-  const stickySelections = Object.fromEntries(
-    Object.entries(stickyModelSelectionByProvider).flatMap(([key, selection]) =>
-      selection ? [[key, modelSelectionForMemory(selection)] as const] : [],
-    ),
-  );
+  const stickySelections = selectionsForMemory(stickyModelSelectionByProvider);
 
   return {
     draftsByThreadKey: normalizePersistedDraftsByThreadId(
@@ -3213,8 +3243,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread.environmentId !== projectRef.environmentId &&
               existingDraft !== undefined
             ) {
-              const nextDraft = clearStaleFileUploadMetadata(
+              const nextDraft = retargetComposerDraft(
                 existingDraft,
+                existingThread.environmentId,
                 projectRef.environmentId,
               );
               if (nextDraft !== existingDraft) {
@@ -3381,7 +3412,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const existingDraft = state.draftsByThreadKey[threadKey];
             const nextDraft =
               existing.environmentId !== nextProjectRef.environmentId && existingDraft !== undefined
-                ? clearStaleFileUploadMetadata(existingDraft, nextProjectRef.environmentId)
+                ? retargetComposerDraft(
+                    existingDraft,
+                    existing.environmentId,
+                    nextProjectRef.environmentId,
+                  )
                 : undefined;
             return {
               draftThreadsByThreadKey: {

@@ -1,8 +1,10 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  draftForAnotherEnvironment,
   modelSelectionForMemory,
   rememberModelOptions,
+  withConversationDefault,
 } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -279,7 +281,7 @@ export async function moveUnsentNewChats(
       if (sameMachine) {
         setNewChatTarget(moved, picks);
       } else {
-        const { modelSelection, attachments, ...rest } = picks;
+        const { modelSelection, attachments, ...rest } = draftForAnotherEnvironment(picks);
         const settings = {
           ...rest,
           ...(modelSelection && findModelOption(config, models, modelSelection)
@@ -499,7 +501,10 @@ export async function startNewChat(input: {
   );
   const lastModel = readPreferences().lastModelSelection;
   const modelSelection =
-    settings.modelSelection ?? defaultNewThreadModel(config, project, lastModel);
+    withConversationDefault(
+      settings.modelSelection,
+      projectSettingsOf(config, project).defaultModelSelection,
+    ) ?? defaultNewThreadModel(config, project, lastModel);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }

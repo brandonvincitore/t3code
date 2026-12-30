@@ -1,6 +1,9 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import { pickDraftModel } from "@t3tools/client-runtime/model-option-memory";
+import {
+  pickDraftModel,
+  withConversationDefault,
+} from "@t3tools/client-runtime/model-option-memory";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -465,18 +468,20 @@ export function NewTaskFlowProvider(
     managedPolicy,
   );
 
-  // Antigravity keeps unavailable selections so sign-out or a catalog change
-  // cannot switch the user's model.
-  const draftModelSelection = resolveSelectableModelSelection(
-    selectedEnvironmentServerConfig,
-    selectedProjectDraft.modelSelection ?? null,
-    selectedProject?.id ?? null,
-  );
   const projectDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     projectSettings.settings.defaultModelSelection,
     selectedProject?.id ?? null,
   );
+  // Antigravity keeps unavailable selections so sign-out or a catalog change
+  // cannot switch the user's model.
+  const resolveDraftModel = (selection: ModelSelection | undefined) =>
+    resolveSelectableModelSelection(
+      selectedEnvironmentServerConfig,
+      withConversationDefault(selection, projectDefaultModelSelection),
+      selectedProject?.id ?? null,
+    );
+  const draftModelSelection = resolveDraftModel(selectedProjectDraft.modelSelection);
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection,
@@ -837,12 +842,7 @@ export function NewTaskFlowProvider(
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
     const text = trimMessageText(draft.text);
-    const draftModelSelection =
-      resolveSelectableModelSelection(
-        selectedEnvironmentServerConfig,
-        draft.modelSelection ?? null,
-        selectedProject.id,
-      ) ?? selectedModel;
+    const draftModelSelection = resolveDraftModel(draft.modelSelection) ?? selectedModel;
     if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
       return null;
     }

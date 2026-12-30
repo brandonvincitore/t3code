@@ -28,6 +28,7 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ConversationOptions,
+  draftForAnotherEnvironment,
   ModelOptionMemory,
   modelSelectionForMemory,
 } from "@t3tools/client-runtime/model-option-memory";
@@ -2395,7 +2396,9 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, ...retained } = normalizeDraft(existing);
+    const draft = normalizeDraft(existing);
+    const { workspaceSelection, ...retained } =
+      stamp?.environmentId === project.environmentId ? draft : draftForAnotherEnvironment(draft);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =

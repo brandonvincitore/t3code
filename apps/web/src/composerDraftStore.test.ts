@@ -1318,6 +1318,44 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
+  it("drops active and inactive Kiro reflection only when the draft changes machine", () => {
+    const store = useComposerDraftStore.getState();
+    const kiro = ProviderDriverKind.make("kiro");
+    const pick = modelSelection(kiro, "auto", { reasoningEffort: "high", memoryReflection: "on" });
+    const effort = toSelections({ reasoningEffort: "high" });
+    const options = () =>
+      store.getComposerDraft(draftId)?.modelSelectionByProvider[pick.instanceId]?.options;
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setModelSelection(draftId, pick, { explicit: true });
+    store.setModelSelection(draftId, modelSelection(CODEX_DRIVER, "gpt-5"), { explicit: true });
+    store.setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(options()).toEqual(pick.options);
+
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), remoteProjectRef, draftId, {
+      branch: "release",
+    });
+    expect(options()).toEqual(effort);
+    expect(store.getComposerDraft(draftId)?.activeProvider).toBe(CODEX_INSTANCE);
+
+    store.setModelSelection(draftId, pick, { explicit: true });
+    store.setDraftThreadContext(draftId, { projectRef });
+    expect(options()).toEqual(effort);
+    const effective = deriveEffectiveComposerModelState({
+      draft: store.getComposerDraft(draftId),
+      threadStarted: false,
+      providers: [],
+      selectedProvider: kiro,
+      selectedInstanceId: pick.instanceId,
+      threadModelSelection: null,
+      projectModelSelection: modelSelection(kiro, "other", { memoryReflection: "off" }),
+      settings: DEFAULT_UNIFIED_SETTINGS,
+    });
+    expect(effective.modelOptions?.[pick.instanceId]).toEqual([
+      ...effort,
+      { id: "memoryReflection", value: "off" },
+    ]);
+  });
+
   it("clears stale upload metadata when retargeting a draft to another environment via setProjectDraftThreadId", () => {
     const store = useComposerDraftStore.getState();
     const hydratedFile: ComposerFileAttachment = {

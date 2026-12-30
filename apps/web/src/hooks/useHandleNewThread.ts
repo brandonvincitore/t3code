@@ -335,20 +335,6 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
         }
-        if (
-          !isDraftAlreadyOpen ||
-          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
-        ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
-          if (modelSelectionOverride) {
-            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
-              replaceOptions: true,
-            });
-          }
-        }
         // Remapping physical projects clears workspace context; preserve the branch and worktree.
         setLogicalProjectDraftThreadId(
           logicalProjectKey,
@@ -364,6 +350,21 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(group ? { group } : {}),
           },
         );
+        // Seed after remapping so the move does not strip the destination's own defaults.
+        if (
+          !isDraftAlreadyOpen ||
+          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
+        ) {
+          applyStickyState(emptyStoredDraftThread.draftId);
+          const modelSelectionOverride = resolveModelSelectionOverride(
+            emptyStoredDraftThread.draftId,
+          );
+          if (modelSelectionOverride) {
+            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
+              replaceOptions: true,
+            });
+          }
+        }
         const opened = {
           draftId: emptyStoredDraftThread.draftId,
           threadId: emptyStoredDraftThread.threadId,

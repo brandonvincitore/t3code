@@ -1,6 +1,7 @@
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { modelSelectionForMemory } from "@t3tools/client-runtime/model-option-memory";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -78,7 +79,7 @@ export function carryFanoutSelections(
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
   appAtomRegistry.set(
     selectionsOn(environmentId),
-    appAtomRegistry.get(selectionsOn(draft.environmentId)),
+    appAtomRegistry.get(selectionsOn(draft.environmentId))?.map(modelSelectionForMemory) ?? null,
   );
 }
 

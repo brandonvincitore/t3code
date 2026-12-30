@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { pickDraftModel } from "@t3tools/client-runtime/model-option-memory";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -1441,6 +1442,34 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+  });
+
+  it("uses the destination's reflection when returning to Kiro on a moved draft", () => {
+    const project = { environmentId: EnvironmentId.make("a"), projectId: ProjectId.make("repo") };
+    const key = createNewTaskDraft(project);
+    const instanceId = ProviderInstanceId.make("kiro");
+    const on = { id: "memoryReflection", value: "on" };
+    const off = { id: "memoryReflection", value: "off" };
+    const effort = { id: "reasoningEffort", value: "high" };
+    updateComposerDraftSettings(key, {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      conversationOptions: { [instanceId]: [on] },
+    });
+    const returnToKiro = () => {
+      const draft = getComposerDraftSnapshot(key);
+      return pickDraftModel({
+        selection: { instanceId, model: "other", options: [effort] },
+        driver: "kiro",
+        capabilities: null,
+        draftSelection: draft.modelSelection,
+        conversationOptions: draft.conversationOptions,
+        stored: { instanceId, model: "auto", options: [off] },
+      }).modelSelection.options;
+    };
+    retargetNewTaskDraft(key, { ...project, projectId: ProjectId.make("other") });
+    expect(returnToKiro()).toEqual([effort, on]);
+    retargetNewTaskDraft(key, { ...project, environmentId: EnvironmentId.make("b") });
+    expect(returnToKiro()).toEqual([effort, off]);
   });
 
   it("keeps a new worktree's base when a new-task draft switches machine", () => {

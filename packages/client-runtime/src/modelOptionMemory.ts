@@ -69,6 +69,29 @@ export const ConversationOptions = Schema.Record(
 );
 export type ConversationOptions = typeof ConversationOptions.Type;
 
+/** A moved draft can keep its model and effort, but none of the old machine's instance choices. */
+export function draftForAnotherEnvironment<
+  T extends {
+    readonly modelSelection?: ModelSelection;
+    readonly conversationOptions?: ConversationOptions;
+  },
+>({ modelSelection, conversationOptions: _options, ...rest }: T) {
+  return {
+    ...rest,
+    ...(modelSelection ? { modelSelection: modelSelectionForMemory(modelSelection) } : {}),
+  };
+}
+
+/** Resolve a carried pick against this project's conversation default without changing effort. */
+export function withConversationDefault(
+  selection: ModelSelection | null | undefined,
+  projectDefault: ModelSelection | null | undefined,
+) {
+  return selection && projectDefault
+    ? withStoredModelOptions(selection, projectDefault, undefined, false)
+    : (selection ?? null);
+}
+
 export function pickDraftModel(input: {
   readonly selection: ModelSelection;
   readonly driver: string;

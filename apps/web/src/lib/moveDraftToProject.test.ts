@@ -145,16 +145,24 @@ describe("moveDraftToProject", () => {
     const remote = { ...added, environmentId: EnvironmentId.make("environment-remote") };
     const selectionsOn = (id: EnvironmentId) =>
       draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, threadId)));
-    const selections = ["model-a", "model-b"].map((model) =>
-      createModelSelection(ProviderInstanceId.make("codex"), model),
-    );
+    const effort = { id: "reasoningEffort", value: "high" };
+    const selections = [
+      createModelSelection(ProviderInstanceId.make("codex"), "model-a"),
+      createModelSelection(ProviderInstanceId.make("kiro"), "model-b", [
+        effort,
+        { id: "memoryReflection", value: "on" },
+      ]),
+    ];
     appAtomRegistry.set(selectionsOn(remote.environmentId), null);
     appAtomRegistry.set(selectionsOn(environmentId), selections);
 
     moveDraftToProject(draftId, remote);
 
     expect(store.getDraftSession(draftId)?.environmentId).toBe(remote.environmentId);
-    expect(appAtomRegistry.get(selectionsOn(remote.environmentId))).toEqual(selections);
+    expect(appAtomRegistry.get(selectionsOn(remote.environmentId))).toEqual([
+      selections[0],
+      { ...selections[1], options: [effort] },
+    ]);
   });
 
   it("applies the destination's workspace default, which a send waits for", async () => {
