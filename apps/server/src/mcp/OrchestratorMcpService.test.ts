@@ -5829,6 +5829,14 @@ describe("OrchestratorMcpService thread stop", () => {
         const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
         assert.equal(continuation.status, "running");
 
+        assert.deepEqual(
+          yield* service.interruptThread(client, { threadId, runId: cut.id, followRestart: false }),
+          { threadId, runId: cut.id, status: "cancelled" },
+        );
+        const afterExact = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(afterExact.runs.find((run) => run.id === continuation.id)?.status, "running");
+        assert.isFalse(afterExact.turnItems.some((item) => item.type === "run_interrupt_request"));
+
         assert.deepEqual(yield* service.interruptThread(client, { threadId, runId: cut.id }), {
           threadId,
           runId: continuation.id,

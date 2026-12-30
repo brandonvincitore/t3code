@@ -4322,9 +4322,6 @@ export const layer: Layer.Layer<
         !bufferedWake && carriesPendingContext
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
-      // Re-read after startup so edits and cancellations are honored. When only a bare command
-      // fits this session, leave steers arriving after preflight queued for their own delivery.
-      const prompt = bareOnly ? alone : yield* readPrompt;
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -4393,13 +4390,24 @@ export const layer: Layer.Layer<
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
-        ...(prompt.steers.length === 0
+        // If only the bare command fits, late steers remain queued for their own delivery.
+        ...(bareOnly
           ? {}
-          : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
+          : {
+              joinSteers: Effect.map(readPrompt, (prompt) =>
+                prompt.steers.length === 0
+                  ? undefined
+                  : {
+                      text: prompt.promptText,
+                      attachments: prompt.attachments,
+                      onPromptAccepted: settleJoinedSteers(run, prompt.steers),
+                    },
+              ),
+            }),
         message: {
           messageId: message.id,
-          text: prompt.promptText,
-          attachments: prompt.attachments,
+          text: userText,
+          attachments: promptAttachments,
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,

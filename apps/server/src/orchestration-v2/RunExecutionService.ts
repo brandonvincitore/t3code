@@ -1,4 +1,5 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -857,10 +858,17 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
-  /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
-  readonly onPromptAccepted?: Effect.Effect<
-    void,
-    EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+  /** Read while claiming the start, after checkpoint capture and any earlier owner have settled. */
+  readonly joinSteers?: Effect.Effect<
+    | {
+        readonly text: string;
+        readonly attachments: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
+        readonly onPromptAccepted: Effect.Effect<
+          void,
+          EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+        >;
+      }
+    | undefined
   >;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
@@ -876,6 +884,8 @@ type StartInterruptTarget = {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
 };
+
+const lateInterruptRetry = { times: 2, schedule: Schedule.spaced("15 seconds") };
 
 class NativeStartOwnershipError extends Schema.TaggedError<NativeStartOwnershipError>()(
   "NativeStartOwnershipError",
@@ -914,6 +924,7 @@ interface StartOwner {
   readonly terminal: Deferred.Deferred<void>;
   readonly nativeTerminal: Deferred.Deferred<void>;
   startPending: boolean;
+  lateInterruptPending?: boolean;
   revoked: boolean;
   releasing: boolean;
   turn?: OrchestrationV2ProviderTurn;
@@ -948,6 +959,7 @@ export interface RunExecutionServiceV2Shape {
   readonly getStartOwnership: (key: StartOwnerKey) => Effect.Effect<
     Option.Option<{
       readonly startPending: boolean;
+      readonly lateInterruptPending: boolean;
       readonly revoked: boolean;
       readonly cleanup?: StartOwner["cleanupState"];
     }>
@@ -1515,6 +1527,7 @@ export const layer: Layer.Layer<
             ? Option.none()
             : Option.some({
                 startPending: owner.startPending,
+                lateInterruptPending: owner.lateInterruptPending === true,
                 revoked: owner.revoked,
                 ...(owner.cleanupState === undefined ? {} : { cleanup: owner.cleanupState }),
               });
@@ -1644,8 +1657,74 @@ export const layer: Layer.Layer<
         return owner.cleanup;
       }),
       interruptOwnedStart: Effect.fn("RunExecutionService.interruptOwnedStart")(function* (key) {
+        const owner = owners.get(ownerId(key));
+        const quiescence = yield* Quiescence;
+        let awaitingTarget = false;
+        const interrupt = Effect.fnUntraced(function* (
+          owner: StartOwner,
+          turn: OrchestrationV2ProviderTurn,
+        ) {
+          const current = yield* projectionStore.getThreadRecords(
+            key.threadId,
+            ["runs", "providerThreads", "providerTurns"],
+            {
+              runIds: [key.runId],
+              providerThreadIds: [owner.input.providerThread.id],
+              providerTurnIds: [turn.id],
+            },
+          );
+          const [run] = current.runs;
+          const [binding] = current.providerThreads;
+          const [stored] = current.providerTurns;
+          awaitingTarget = false;
+          if (
+            owner.revoked ||
+            owner.releasing ||
+            Deferred.isDoneUnsafe(owner.nativeTerminal) ||
+            isTerminalProviderTurnStatus((owner.turn ?? turn).status) ||
+            (stored !== undefined && isTerminalProviderTurnStatus(stored.status))
+          )
+            return;
+          if (
+            owners.get(ownerId(key)) !== owner ||
+            (owner.lateInterruptPending &&
+              [...owners.values()].some(
+                (other) => other !== owner && sameNativeStartBinding(other.input, owner.input),
+              )) ||
+            run?.activeAttemptId !== key.attemptId ||
+            run.status !== "running" ||
+            binding?.providerSessionId !== owner.input.providerSessionId ||
+            run.providerThreadId !== binding.id ||
+            binding.providerInstanceId !== owner.input.session.instanceId ||
+            binding.driver !== owner.input.providerThread.driver ||
+            binding.nativeThreadRef?.driver !==
+              owner.input.providerThread.nativeThreadRef?.driver ||
+            binding.nativeThreadRef?.nativeId !==
+              owner.input.providerThread.nativeThreadRef?.nativeId ||
+            owner.turn?.id !== turn.id ||
+            turn.runAttemptId !== key.attemptId ||
+            turn.providerThreadId !== binding.id ||
+            turn.nodeId !== owner.input.rootNode.id ||
+            (turn.nativeTurnRef !== null && turn.nativeTurnRef.driver !== binding.driver) ||
+            (stored !== undefined &&
+              (stored.runAttemptId !== key.attemptId || stored.providerThreadId !== binding.id))
+          ) {
+            return yield* new NativeStartOwnershipError({ ...key, state: "superseded" });
+          }
+          yield* owner.input.session
+            .interruptTurn({
+              providerThread: owner.input.providerThread,
+              providerTurnId: turn.id,
+              requestRuntimeRestart: true,
+            })
+            .pipe(Effect.raceFirst(Deferred.await(owner.terminal)));
+          return {
+            providerSessionId: owner.input.providerSessionId,
+            providerThreadId: binding.id,
+            providerTurnId: turn.id,
+          };
+        });
         const wait = Effect.gen(function* () {
-          const owner = owners.get(ownerId(key));
           if (owner === undefined) {
             const { attempts, providerTurns } = yield* projectionStore.getThreadRecords(
               key.threadId,
@@ -1664,55 +1743,63 @@ export const layer: Layer.Layer<
               return;
             return yield* new NativeStartOwnershipError({ ...key, state: "missing" });
           }
-          const accepted = yield* Deferred.await(owner.accepted).pipe(
-            Effect.raceFirst(Deferred.await(owner.terminal).pipe(Effect.as(undefined))),
-          );
-          if (accepted === undefined) return;
-          if (owner.cleanupState !== undefined) {
-            yield* Deferred.await(owner.terminal);
+          if (owner.revoked || owner.lateInterruptPending) {
+            yield* quiescence.waiting(Deferred.await(owner.terminal));
             return;
           }
-          const current = yield* projectionStore.getThreadRecords(key.threadId, [
-            "runs",
-            "providerThreads",
-          ]);
-          const run = current.runs.find((run) => run.id === key.runId);
-          const binding = current.providerThreads.find(
-            (thread) => thread.id === owner.input.providerThread.id,
+          awaitingTarget = true;
+          const accepted = yield* quiescence.waiting(
+            Deferred.await(owner.accepted).pipe(
+              Effect.raceFirst(Deferred.await(owner.terminal).pipe(Effect.as(undefined))),
+            ),
           );
-          if (
-            run?.activeAttemptId !== key.attemptId ||
-            binding?.providerSessionId !== owner.input.providerSessionId ||
-            run.providerThreadId !== binding.id ||
-            binding.providerInstanceId !== owner.input.session.instanceId ||
-            binding.driver !== owner.input.providerThread.driver ||
-            binding.nativeThreadRef?.driver !==
-              owner.input.providerThread.nativeThreadRef?.driver ||
-            binding.nativeThreadRef?.nativeId !==
-              owner.input.providerThread.nativeThreadRef?.nativeId
-          ) {
-            return yield* new NativeStartOwnershipError({ ...key, state: "superseded" });
-          }
-          if (yield* Deferred.isDone(owner.terminal)) return;
-          const turn = owner.turn ?? accepted;
-          yield* owner.input.session
-            .interruptTurn({
-              providerThread: owner.input.providerThread,
-              providerTurnId: turn.id,
-              requestRuntimeRestart: true,
-            })
-            .pipe(
-              Effect.andThen(Deferred.await(owner.terminal)),
-              Effect.raceFirst(Deferred.await(owner.terminal)),
-            );
-          return {
-            providerSessionId: owner.input.providerSessionId,
-            providerThreadId: owner.input.providerThread.id,
-            providerTurnId: turn.id,
-          };
+          if (accepted === undefined) return;
+          const target = yield* interrupt(owner, owner.turn ?? accepted);
+          yield* quiescence.waiting(Deferred.await(owner.terminal));
+          return target;
         });
         return yield* wait.pipe(
           Effect.timeout("15 seconds"),
+          Effect.tapError((cause) => {
+            // The outbox deadline exposes Force stop. It must not abandon a Stop still waiting
+            // for native identity, or resend an interrupt already awaiting confirmation.
+            if (
+              cause._tag !== "TimeoutError" ||
+              !awaitingTarget ||
+              owner === undefined ||
+              owner.revoked ||
+              owner.releasing ||
+              owner.lateInterruptPending
+            )
+              return Effect.void;
+            owner.lateInterruptPending = true;
+            return Effect.gen(function* () {
+              const accepted = yield* Deferred.await(owner.accepted);
+              yield* quiescence.busy(interrupt(owner, owner.turn ?? accepted)).pipe(
+                Effect.retry({
+                  ...lateInterruptRetry,
+                  while: (error) => error._tag !== "NativeStartOwnershipError",
+                }),
+              );
+              yield* Deferred.await(owner.terminal);
+            }).pipe(
+              Effect.raceFirst(Deferred.await(owner.terminal)),
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning("orchestration-v2.late-start-interrupt-failed", {
+                    ...key,
+                    cause,
+                  }),
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  owner.lateInterruptPending = false;
+                }),
+              ),
+              Effect.forkIn(scope),
+            );
+          }),
           Effect.mapError(
             (cause) =>
               new RunExecutionInterruptError({
@@ -1996,6 +2083,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        let joined: Effect.Success<NonNullable<typeof input.joinSteers>>;
         const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -2897,7 +2985,7 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
-            const { onPromptAccepted } = input;
+            const onPromptAccepted = joined?.onPromptAccepted;
             // Some providers report the turn before a send that can still be refused.
             if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
@@ -2933,7 +3021,7 @@ export const layer: Layer.Layer<
                 });
               }).pipe(
                 // The run is already settled, so another Stop cannot reach this turn.
-                Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
+                Effect.retry(lateInterruptRetry),
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -3044,6 +3132,13 @@ export const layer: Layer.Layer<
                 event.providerThreadId === input.providerThread.id &&
                 event.providerTurnId === owner.turn?.id
               ) {
+                // Stop can complete while startTurn is still waiting for the native response.
+                if (joined) {
+                  yield* Deferred.succeed(
+                    promptAccepted,
+                    event.promptDropped !== true && owner.turn.promptDropped !== true,
+                  );
+                }
                 const reused =
                   owner.cleanupState === undefined
                     ? false
@@ -3656,11 +3751,11 @@ export const layer: Layer.Layer<
                 owner.revoked
                   ? Fiber.interrupt(providerEventFiber).pipe(Effect.andThen(releaseOwner(owner)))
                   : startTurn.pipe(
-                      // An interrupted send may have reached the provider. Only a refusal leaves joined steers queued.
+                      // Native startup can fail after the prompt landed, for example during goal activation.
                       Effect.onExit((exit) =>
                         Deferred.succeed(
                           promptAccepted,
-                          Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
+                          Exit.isSuccess(exit) || !refusedBeforePrompt(Cause.squash(exit.cause)),
                         ),
                       ),
                       Effect.tap(() => launches.accepted(input.attemptId)),
@@ -3740,6 +3835,16 @@ export const layer: Layer.Layer<
                             return { fiber: undefined };
                           return yield* Effect.uninterruptibleMask((restoreStart) =>
                             Effect.gen(function* () {
+                              if (input.joinSteers !== undefined) {
+                                joined = yield* input.joinSteers;
+                                if (joined !== undefined) {
+                                  turnInput.message = {
+                                    ...input.message,
+                                    text: joined.text,
+                                    attachments: joined.attachments,
+                                  };
+                                }
+                              }
                               owners.set(
                                 ownerId({
                                   threadId: input.run.threadId,

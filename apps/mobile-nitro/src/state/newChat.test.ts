@@ -1,5 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -112,6 +113,7 @@ import {
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
+  rememberModelPick,
   resetNewChat,
   selectNewChatProject,
   restoreUnsentNewChats,
@@ -303,15 +305,16 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   await expect(failing).rejects.toThrow("disk full");
 });
 
+const provider = (instanceId: string, model: string) => ({
+  instanceId,
+  driver: instanceId,
+  enabled: true,
+  installed: true,
+  auth: { status: "authenticated" },
+  models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+});
+
 it("starts a new chat on the model and options the last one was sent with", async () => {
-  const provider = (instanceId: string, model: string) => ({
-    instanceId,
-    driver: instanceId,
-    enabled: true,
-    installed: true,
-    auth: { status: "authenticated" },
-    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
-  });
   saved.config = {
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
@@ -320,4 +323,38 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("keeps Kiro reflection local unless the next project sets it by default", async () => {
+  const effort = [{ id: "reasoningEffort", value: "high" }];
+  const model = { instanceId: ProviderInstanceId.make("kiro"), model: "auto" };
+  const pick = { ...model, options: [...effort, { id: "memoryReflection", value: "on" }] };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { kiro: { driver: "kiro", enabled: true } },
+  };
+  const providers = [provider("codex", "gpt-5"), provider("kiro", "auto")];
+  saved.config = { settings, providers };
+  saved.preferences = { modelOptionMemory: {} };
+  rememberModelPick(ThreadId.make("thread"), pick);
+  expect(saved.preferences).toMatchObject({
+    lastModelSelection: { ...model, options: effort },
+    modelOptionMemory: { kiro: { auto: effort } },
+  });
+
+  // A previous version saved the whole pick, including reflection.
+  saved.preferences = { ...saved.preferences, lastModelSelection: pick };
+  selectNewChatProject(EnvironmentId.make("other"), ProjectId.make("project"));
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual({ ...model, options: effort });
+
+  saved.config = {
+    settings: {
+      ...settings,
+      projectSettingsOverrides: { project: { defaultModelSelection: pick } },
+    },
+    providers,
+  };
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(pick);
 });

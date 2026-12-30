@@ -1947,6 +1947,30 @@ describe("composerDraftStore per-model sticky options", () => {
     resetComposerDraftStore();
   });
 
+  it("keeps Kiro reflection on its thread when another environment uses the same model", () => {
+    const store = useComposerDraftStore.getState();
+    const instanceId = ProviderInstanceId.make("kiro");
+    const model = "auto";
+    const options = toSelections({ reasoningEffort: "high", memoryReflection: "on" });
+    store.setProviderModelOptions(threadRef, ProviderDriverKind.make("kiro"), options, {
+      instanceId,
+      model,
+      persistSticky: true,
+    });
+    store.applyStickyState(scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, threadId));
+
+    expect(
+      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[instanceId]?.options,
+    ).toEqual(options);
+    const effort = toSelections({ reasoningEffort: "high" });
+    expect(
+      draftFor(threadId, OTHER_TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[instanceId]?.options,
+    ).toEqual(effort);
+    expect(
+      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[model],
+    ).toEqual(effort);
+  });
+
   it("remembers sticky options per model and restores them on model switch", () => {
     const store = useComposerDraftStore.getState();
 

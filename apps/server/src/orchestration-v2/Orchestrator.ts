@@ -17505,7 +17505,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const interruptOwnedStart =
       incoming.type !== "run.force-stop.settle" &&
       Option.isSome(ownership) &&
-      (providerTurn === undefined || ownership.value.startPending);
+      (providerTurn === undefined ||
+        ownership.value.startPending ||
+        ownership.value.lateInterruptPending);
     const loadInterruptNodes = () =>
       loadProjectionForCommand(command, ["nodes"], {
         nodeIds: [

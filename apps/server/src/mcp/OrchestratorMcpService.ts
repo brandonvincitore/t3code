@@ -5044,9 +5044,12 @@ const make = Effect.gen(function* () {
           ...(stoppedBy === undefined ? {} : { stoppedBy }),
         });
       const result = yield* interrupt(false).pipe(
-        // A run that a restart cut off is stopped where it continues, as its wait follows it.
+        // Follow a restart as wait does unless the caller wants only the named run.
         Effect.filterOrElse(
-          (stopped) => input.runId === undefined || stopped.type !== "already_terminal",
+          (stopped) =>
+            input.runId === undefined ||
+            input.followRestart === false ||
+            stopped.type !== "already_terminal",
           () => interrupt(true),
         ),
         Effect.mapError((error) =>

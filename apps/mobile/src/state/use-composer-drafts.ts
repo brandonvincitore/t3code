@@ -26,7 +26,10 @@ import {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ModelOptionMemory, modelSelectionForMemory } from "@t3tools/client-runtime/model-option-memory";
+import {
+  ModelOptionMemory,
+  modelSelectionForMemory,
+} from "@t3tools/client-runtime/model-option-memory";
 import {
   ModelSelection as ModelSelectionSchema,
   type ModelSelection,

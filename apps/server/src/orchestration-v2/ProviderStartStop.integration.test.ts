@@ -47,6 +47,7 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 it.effect.each([
   "succeeded",
   "pending-ingestion",
+  "pending-start-with-steer",
   "accepted-start-error",
   "goal-activation-error",
   "identity-force-shared",
@@ -63,6 +64,8 @@ it.effect.each([
   "interrupt-error",
   "interrupt-timeout",
   "identity-timeout",
+  "identity-timeout-ended",
+  "identity-timeout-replaced",
   "identity-timeout-force",
   "unsupported-compact",
   "prompt-refusal",
@@ -108,7 +111,7 @@ it.effect.each([
       const interruptCalled = yield* Deferred.make<void>();
       const interruptCancelled = yield* Deferred.make<void>();
       const releaseTerminal = yield* Deferred.make<void>();
-      const ownedWait = yield* Deferred.make<void>();
+      let ownedWait = yield* Deferred.make<void>();
       const beforeOwnership = yield* Deferred.make<void>();
       const closeHeld = yield* Deferred.make<void>();
       const releaseClose = yield* Deferred.make<void>();
@@ -132,6 +135,11 @@ it.effect.each([
       const racing = scenario === "ingestion-force-shared-racing";
       const unsent = scenario === "identity-force-shared-unsent";
       const replaced = scenario === "identity-force-shared-replaced";
+      const responseBeforeIdentity = scenario === "identity-timeout-ended";
+      const lateIdentity =
+        scenario === "identity-timeout" ||
+        responseBeforeIdentity ||
+        scenario === "identity-timeout-replaced";
       const milestones: string[] = [];
       let active: OrchestrationV2ProviderTurn | undefined;
       let starts = 0;
@@ -144,10 +152,30 @@ it.effect.each([
         scenario !== "queued-promotion" &&
         scenario !== "accepted-start-error" &&
         scenario !== "goal-activation-error" &&
+        !responseBeforeIdentity &&
         !ingestionFailure &&
         scenario !== "superseded-native";
-      const identityDelayed =
-        scenario === "identity-timeout" || scenario === "identity-timeout-force" || shared;
+      const identityDelayed = lateIdentity || scenario === "identity-timeout-force" || shared;
+      const endNativeTurn = Effect.gen(function* () {
+        const turn = active!;
+        active = undefined;
+        const completedAt = yield* DateTime.now;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status: "interrupted", completedAt },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: 1,
+          status: "interrupted",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+      });
       const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
@@ -261,6 +289,7 @@ it.effect.each([
                 };
                 milestones.push(`accepted:${active.id}`);
                 yield* Deferred.succeed(nativeAccepted, undefined);
+                if (responseBeforeIdentity && starts === 1) return;
                 if (identityDelayed && starts === 1) yield* Deferred.await(releaseIdentity);
                 // Another attempt and a sibling on this same session cannot supply our identity.
                 if (starts === 1) {
@@ -377,10 +406,10 @@ it.effect.each([
                   assert.isTrue(target.requestRuntimeRestart);
                   milestones.push(`interrupt:${target.providerTurnId}`);
                   yield* Deferred.succeed(interruptCalled, undefined);
-                  if (ingestionFailure) {
+                  if (ingestionFailure || lateIdentity) {
                     if (interrupts.length === 1) {
                       yield* Deferred.succeed(firstInterruptFailure, undefined);
-                      yield* Deferred.await(releaseFirstInterrupt);
+                      if (ingestionFailure) yield* Deferred.await(releaseFirstInterrupt);
                       return yield* new ProviderAdapter.ProviderAdapterInterruptError({
                         driver,
                         providerThreadId: target.providerThread.id,
@@ -403,24 +432,7 @@ it.effect.each([
                       Effect.ensuring(Deferred.succeed(interruptCancelled, undefined)),
                     );
                   yield* Deferred.await(releaseTerminal);
-                  const turn = active!;
-                  active = undefined;
-                  const completedAt = yield* DateTime.now;
-                  yield* Queue.offer(events, {
-                    type: "provider_turn.updated",
-                    driver,
-                    providerTurn: { ...turn, status: "interrupted", completedAt },
-                  });
-                  yield* Queue.offer(events, {
-                    type: "turn.terminal",
-                    driver,
-                    providerThreadId: turn.providerThreadId,
-                    providerTurnId: turn.id,
-                    runOrdinal: 1,
-                    status: "interrupted",
-                    failure: null,
-                    threadDisposition: "reusable",
-                  });
+                  yield* endNativeTurn;
                 }),
               steerTurn: () => Effect.die("unused"),
               respondToRuntimeRequest: () => Effect.die("unused"),
@@ -568,6 +580,31 @@ it.effect.each([
             });
           }
           if (scenario !== "before-ownership") {
+            if (
+              input.run.ordinal === 1 &&
+              (scenario === "goal-activation-error" || scenario === "pending-start-with-steer")
+            ) {
+              input = {
+                ...input,
+                baseline: (input.baseline ?? Effect.void).pipe(
+                  Effect.andThen(
+                    orchestrator.dispatch({
+                      type: "message.dispatch",
+                      commandId: CommandId.make("steer-at-checkpoint"),
+                      messageId: MessageId.make("steer-at-checkpoint"),
+                      threadId,
+                      text: "joined during capture",
+                      attachments: [],
+                      dispatchMode: { type: "steer_active", targetRunId: input.run.id },
+                      createdBy: "user",
+                      creationSource: "web",
+                    }),
+                  ),
+                  Effect.orDie,
+                  Effect.asVoid,
+                ),
+              };
+            }
             staleInput = input;
             if (liveness && input.run.threadId === threadId)
               return originalStart({
@@ -796,6 +833,25 @@ it.effect.each([
         if (scenario === "queued-promotion") yield* send("promoted", true);
         const initial = yield* orchestrator.getThreadProjection(threadId);
         const run = initial.runs.find((run) => run.status === "running")!;
+        const replaceNativeBinding = Effect.gen(function* () {
+          const binding = initial.providerThreads.find(
+            (thread) => thread.id === run.providerThreadId,
+          )!;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("native-binding-replaced"),
+                type: "provider-thread.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...binding,
+                  nativeThreadRef: { driver, nativeId: "replacement-native", strength: "strong" },
+                },
+              },
+            ],
+          });
+        });
         if (liveness) {
           if (ingestionFailure) {
             yield* Deferred.succeed(accept, undefined);
@@ -1088,7 +1144,20 @@ it.effect.each([
             (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
             "running",
           );
+          assert.deepEqual(nativeTexts, ["first\n\njoined during capture"]);
+          const acceptedSteer = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "message.updated" &&
+                event.payload.id === "steer-at-checkpoint" &&
+                event.payload.runId === run.id,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
           yield* Deferred.succeed(releaseIngestion, undefined);
+          yield* Fiber.join(acceptedSteer);
           yield* orchestrator.dispatch({
             type: "thread.stop",
             commandId: CommandId.make("goal-stop"),
@@ -1177,25 +1246,7 @@ it.effect.each([
           );
           assert.isTrue(outstanding.revoked);
           assert.equal(outstanding.cleanup, "unresponsive");
-          if (replaced) {
-            const binding = initial.providerThreads.find(
-              (thread) => thread.id === run.providerThreadId,
-            )!;
-            yield* sink.write({
-              events: [
-                {
-                  id: EventId.make("replace-revoked-binding"),
-                  type: "provider-thread.updated",
-                  threadId,
-                  occurredAt: yield* DateTime.now,
-                  payload: {
-                    ...binding,
-                    nativeThreadRef: { driver, nativeId: "replacement-native", strength: "strong" },
-                  },
-                },
-              ],
-            });
-          }
+          if (replaced) yield* replaceNativeBinding;
           yield* Deferred.succeed(accept, undefined);
           yield* Deferred.succeed(releaseTerminal, undefined);
           yield* Deferred.succeed(releaseStart, undefined);
@@ -1271,23 +1322,7 @@ it.effect.each([
           yield* Deferred.succeed(accept, undefined);
           yield* Fiber.join(startup);
           yield* Fiber.join(ingested);
-          const owner = initial.providerThreads.find(
-            (thread) => thread.id === run.providerThreadId,
-          )!;
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make("native-binding-replaced"),
-                type: "provider-thread.updated",
-                threadId,
-                occurredAt: yield* DateTime.now,
-                payload: {
-                  ...owner,
-                  nativeThreadRef: { driver, nativeId: "replacement-native", strength: "strong" },
-                },
-              },
-            ],
-          });
+          yield* replaceNativeBinding;
           const rejected = yield* execution
             .interruptOwnedStart({ threadId, runId: run.id, attemptId: run.activeAttemptId! })
             .pipe(Effect.flip);
@@ -1413,6 +1448,10 @@ it.effect.each([
           assert.equal(starts, scenario === "manager-release-interrupt" ? 1 : 0);
           return;
         }
+        if (responseBeforeIdentity) {
+          yield* Deferred.succeed(accept, undefined);
+          yield* Fiber.join(startup);
+        }
         const original = store.getThreadRecords;
         let armed = true;
         using _snapshot = vi.spyOn(store, "getThreadRecords").mockImplementation((...args) =>
@@ -1471,7 +1510,7 @@ it.effect.each([
         }
         yield* Deferred.succeed(releaseSnapshot, undefined);
         yield* Fiber.join(stop);
-        if (!startPending) yield* Fiber.join(accepted);
+        if (!startPending && !identityDelayed) yield* Fiber.join(accepted);
         else if (scenario === "pending-ingestion") yield* Deferred.await(ingestionHeld);
         milestones.push(`stop-request:${run.id}`);
         if (scenario === "pending-ingestion")
@@ -1505,7 +1544,7 @@ it.effect.each([
           .mockImplementation((key) =>
             Deferred.succeed(ownedWait, undefined).pipe(Effect.andThen(originalWait(key))),
           );
-        const interrupt = yield* worker.drain(1).pipe(Effect.forkScoped);
+        let interrupt = yield* worker.drain(1).pipe(Effect.forkScoped);
         yield* Deferred.await(ownedWait);
         milestones.push("owned-wait");
         if (identityDelayed || scenario === "interrupt-timeout") {
@@ -1530,17 +1569,13 @@ it.effect.each([
               }),
             ),
           );
-          if (scenario === "identity-timeout") {
-            yield* Deferred.succeed(releaseIdentity, undefined);
-            yield* Fiber.join(accepted);
-            assert.deepEqual(interrupts, []);
-            assert.equal(
-              (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
-              "running",
-            );
+          if (scenario === "interrupt-timeout") {
+            yield* TestClock.adjust("30 seconds");
+            assert.deepEqual(interrupts, [stoppedNativeTurn.id]);
+            return;
           }
+          assert.deepEqual(interrupts, [], "no guessed interrupt before native identity");
           if (scenario === "identity-timeout-force") {
-            assert.deepEqual(interrupts, []);
             const outcome = yield* threads.forceStopThread({ threadId, runId: run.id });
             assert.equal(outcome.outcome, "released");
             assert.isTrue(
@@ -1560,8 +1595,49 @@ it.effect.each([
                   item.type === "run_interrupt_result" && item.message === "Force stopped by user",
               ),
             );
+            return;
           }
-          return;
+          if (responseBeforeIdentity) {
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: stoppedNativeTurn,
+            });
+          } else {
+            yield* Deferred.succeed(releaseIdentity, undefined);
+          }
+          yield* Fiber.join(accepted);
+          yield* Deferred.await(firstInterruptFailure);
+          assert.deepEqual(interrupts, [stoppedNativeTurn.id]);
+          if (scenario === "identity-timeout-replaced") {
+            yield* replaceNativeBinding;
+            yield* TestClock.adjust("30 seconds");
+            assert.deepEqual(interrupts, [stoppedNativeTurn.id], "retry must recheck the binding");
+            return;
+          }
+          if (scenario === "identity-timeout") {
+            yield* TestClock.adjust("15 seconds");
+            yield* Deferred.await(secondInterruptAck);
+          }
+          if (responseBeforeIdentity) {
+            // The start returned and the turn is now stored. Repeating Stop must still join
+            // the retry already watching this turn, even though it looks like an ordinary turn.
+            const commandId = CommandId.make("repeat-after-identity");
+            yield* orchestrator.dispatch({ type: "thread.stop", commandId, threadId });
+            assert.isTrue(
+              (yield* outbox.listByCommandId(commandId)).some(
+                (effect) => effect.request.type === "provider-turn.interrupt-start",
+              ),
+            );
+            ownedWait = yield* Deferred.make<void>();
+            interrupt = yield* worker.drain(1).pipe(Effect.forkScoped);
+            yield* Deferred.await(ownedWait);
+          }
+          const unconfirmed = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(unconfirmed.runs[0]?.status, "running");
+          assert.isFalse(
+            unconfirmed.turnItems.some((item) => item.type === "run_interrupt_result"),
+          );
         }
         yield* Deferred.await(interruptCalled);
         if (scenario === "interrupt-error") {
@@ -1592,7 +1668,11 @@ it.effect.each([
           )?.status,
           "running",
         );
-        assert.deepEqual(interrupts, [active!.id]);
+        const expectedInterrupts =
+          scenario === "identity-timeout"
+            ? [stoppedNativeTurn.id, stoppedNativeTurn.id]
+            : [stoppedNativeTurn.id];
+        assert.deepEqual(interrupts, expectedInterrupts);
         const terminal = yield* orchestrator.streamDomainEvents.pipe(
           Stream.filter(
             (event) =>
@@ -1605,11 +1685,26 @@ it.effect.each([
           Effect.forkScoped,
         );
         yield* Deferred.succeed(releaseIngestion, undefined);
-        yield* Deferred.succeed(releaseTerminal, undefined);
+        if (lateIdentity) yield* endNativeTurn;
+        else yield* Deferred.succeed(releaseTerminal, undefined);
         yield* Fiber.join(interrupt);
         yield* Fiber.join(terminal);
         yield* Fiber.join(accepted);
         milestones.push(`terminal:${run.id}`);
+        if (scenario === "pending-start-with-steer") {
+          assert.deepEqual(nativeTexts, ["first\n\njoined during capture"]);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+            "interrupted",
+          );
+        }
+        if (lateIdentity) {
+          const stopped = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(
+            stopped.turnItems.filter((item) => item.type === "run_interrupt_result"),
+            1,
+          );
+        }
         yield* Deferred.succeed(releaseStart, undefined);
         if (duplicateStart !== undefined) yield* Fiber.join(duplicateStart);
         if (scenario !== "queued-promotion") yield* send("replacement");
@@ -1626,6 +1721,7 @@ it.effect.each([
         );
         yield* worker.drain();
         yield* Fiber.join(replacementAccepted);
+        if (lateIdentity) yield* TestClock.adjust("30 seconds");
         assert.equal(starts, 2);
         assert.isDefined(active);
         const replacementId = active!.id;
@@ -1697,9 +1793,9 @@ it.effect.each([
           (yield* orchestrator.getThreadProjection(threadId)).runs.findLast(
             (candidate) => candidate.status === "running",
           )?.ordinal,
-          2,
+          scenario === "pending-start-with-steer" ? 3 : 2,
         );
-        assert.equal(interrupts.length, 1);
+        assert.deepEqual(interrupts, expectedInterrupts);
         if (yield* Config.Boolean("T3_START_STOP_TRANSCRIPT").pipe(Config.withDefault(false)))
           yield* Effect.logInfo({ synthetic: true, scenario, milestones, starts, interrupts }).pipe(
             Effect.provide(Logger.layer([Logger.consoleJson])),

@@ -1,3 +1,4 @@
+import { restoreModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -59,8 +60,15 @@ interface ComposerSelectionInput {
   readonly scheduleComposerFocus: () => void;
 }
 
-export function rememberedModelOptions(instanceId: ProviderInstanceId, model: string) {
-  return useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[model];
+export function rememberedModelOptions(
+  instanceId: ProviderInstanceId,
+  model: string,
+  current?: ModelSelection["options"],
+) {
+  return restoreModelOptions(
+    useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[model],
+    current,
+  );
 }
 
 /**
@@ -203,21 +211,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions = rememberedModelOptions(instanceId, resolvedModel);
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
-    const pickOptions =
-      rememberedOptions !== undefined && rememberedOptions.length > 0
-        ? rememberedOptions
-        : threadSelection.instanceId === instanceId &&
-            entry !== undefined &&
-            isSameModel(
-              { providers: providerStatuses, selectedProvider: entry.driver, settings },
-              threadSelection,
-              { instanceId, model: resolvedModel },
-            )
-          ? threadSelection.options
-          : undefined;
+    const storedOptions =
+      threadSelection.instanceId === instanceId &&
+      entry !== undefined &&
+      isSameModel(
+        { providers: providerStatuses, selectedProvider: entry.driver, settings },
+        threadSelection,
+        { instanceId, model: resolvedModel },
+      )
+        ? threadSelection.options
+        : undefined;
+    const pickOptions = rememberedModelOptions(instanceId, resolvedModel, storedOptions);
     const nextModelSelection = normalizeSelectionOptions(
       createModelSelection(instanceId, resolvedModel, pickOptions),
       entry?.driver,

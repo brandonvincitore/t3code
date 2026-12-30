@@ -60,6 +60,10 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import {
+  modelOptionsForMemory,
+  modelSelectionForMemory,
+} from "@t3tools/client-runtime/model-option-memory";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -961,8 +965,9 @@ function compactStickyOptionsByModel(
 ): NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]> {
   const result: Record<string, Record<string, ReadonlyArray<ProviderOptionSelection>>> = {};
   for (const [instanceId, optionsByModel] of Object.entries(optionsByModelByProvider)) {
-    for (const [modelSlug, options] of Object.entries(optionsByModel ?? {})) {
-      if (options === undefined || options.length === 0) continue;
+    for (const [modelSlug, saved] of Object.entries(optionsByModel ?? {})) {
+      const options = Array.isArray(saved) ? modelOptionsForMemory(saved) : undefined;
+      if (!options?.length) continue;
       result[instanceId] ??= {};
       result[instanceId][modelSlug] = options;
     }
@@ -2778,6 +2783,11 @@ function normalizeCurrentPersistedComposerDraftStoreState(
     );
     stickyActiveProvider = normalizeProviderInstanceId(normalizedPersistedState.stickyProvider);
   }
+  const stickySelections = Object.fromEntries(
+    Object.entries(stickyModelSelectionByProvider).flatMap(([key, selection]) =>
+      selection ? [[key, modelSelectionForMemory(selection)] as const] : [],
+    ),
+  );
 
   return {
     draftsByThreadKey: normalizePersistedDraftsByThreadId(
@@ -2786,10 +2796,10 @@ function normalizeCurrentPersistedComposerDraftStoreState(
     ),
     draftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey,
-    stickyModelSelectionByProvider: compactModelSelectionByProvider(stickyModelSelectionByProvider),
+    stickyModelSelectionByProvider: compactModelSelectionByProvider(stickySelections),
     stickyOptionsByModelByProvider:
       normalizedPersistedState.stickyOptionsByModelByProvider === undefined
-        ? seedStickyOptionsByModel(stickyModelSelectionByProvider)
+        ? seedStickyOptionsByModel(stickySelections)
         : compactStickyOptionsByModel(normalizedPersistedState.stickyOptionsByModelByProvider),
     stickyActiveProvider,
   };
@@ -3509,10 +3519,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const current = state.stickyModelSelectionByProvider[normalized.instanceId];
             // Model-only updates omit options; preserve sticky traits across model switches and new chats.
-            const nextSelection =
-              normalized.options !== undefined
-                ? normalized
-                : createModelSelection(normalized.instanceId, normalized.model, current?.options);
+            const nextSelection = createModelSelection(
+              normalized.instanceId,
+              normalized.model,
+              modelOptionsForMemory(normalized.options) ?? current?.options,
+            );
             const nextMap: Partial<Record<ProviderInstanceId, ModelSelection>> = {
               ...state.stickyModelSelectionByProvider,
               [normalized.instanceId]: nextSelection,
@@ -3731,22 +3742,23 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               // Traits for another shown model belong in per-model memory only;
               // the sticky selection keeps its own model's traits.
               const appliesToSticky = rememberedModel === stickyBase.model;
-              if (providerOpts) {
-                if (appliesToSticky) {
-                  nextStickyMap[instanceKey] = createModelSelection(
-                    instanceKey,
-                    stickyBase.model,
-                    providerOpts,
-                  );
-                }
+              const rememberedOptions = modelOptionsForMemory(providerOpts);
+              if (appliesToSticky && providerOpts) {
+                nextStickyMap[instanceKey] = createModelSelection(
+                  instanceKey,
+                  stickyBase.model,
+                  rememberedOptions ?? nextStickyMap[instanceKey]?.options,
+                );
+              }
+              if (rememberedOptions) {
                 nextOptionsByModel = {
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: rememberedOptions,
                   },
                 };
-              } else {
+              } else if (!providerOpts) {
                 if (appliesToSticky && (stickyBase.options?.length ?? 0) > 0) {
                   const { options: _, ...rest } = stickyBase;
                   nextStickyMap[instanceKey] = rest as ModelSelection;
