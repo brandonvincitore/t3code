@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 const testState = vi.hoisted(() => {
@@ -18,7 +20,7 @@ const testState = vi.hoisted(() => {
   let targetSettings = {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
     newWorktreesStartFromOrigin: false,
-    defaultModelSelection: null,
+    defaultModelSelection: null as ModelSelection | null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
   };
   let storedDraft: {
@@ -49,6 +51,7 @@ const testState = vi.hoisted(() => {
       openDraftRoute === null
         ? { ...draftSession, promotedTo: null, startFromOrigin: false }
         : {
+            environmentId: draftSession.environmentId,
             logicalProjectKey: "remote-project",
             promotedTo: null,
             threadId: "thread-open",
@@ -229,7 +232,6 @@ vi.mock("../composerDraftStore", () => {
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
   hasExplicitComposerModelSelection: () => testState.draftHasExplicitModelPick,
-  resolveNewThreadModelSelectionOverride: () => ({ instanceId: "codex", model: "project-model" }),
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
@@ -298,6 +300,38 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("carries effort to another environment and takes reflection only from its defaults", async () => {
+    testState.reset(draft);
+    testState.switchMachine();
+    testState.openEmptyDraft("source", { id: "source-group", name: "Source" });
+    const target = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const model = { instanceId: ProviderInstanceId.make("kiro"), model: "auto" };
+    const effort = { id: "reasoningEffort", value: "high" };
+    const source = {
+      draftId: "source",
+      activeProvider: model.instanceId,
+      modelSelectionByProvider: {
+        kiro: { ...model, options: [effort, { id: "memoryReflection", value: "on" }] },
+      },
+    };
+    const store = testState.draftStore;
+    store.getComposerDraft.mockReturnValueOnce(source);
+    const opened = await useNewThreadHandler()(target);
+    expect(store.setModelSelection).toHaveBeenCalledWith(
+      opened?.draftId,
+      { ...model, options: [effort] },
+      { replaceOptions: true },
+    );
+
+    const configured = { ...model, options: [{ id: "memoryReflection", value: "off" }] };
+    testState.targetSettings.defaultModelSelection = configured;
+    store.getComposerDraft.mockReturnValueOnce(source);
+    await useNewThreadHandler()(target);
+    expect(store.setModelSelection).toHaveBeenLastCalledWith(opened?.draftId, configured, {
+      replaceOptions: true,
+    });
+  });
+
   it("pins a checkout draft to its initiating environment before navigation", async () => {
     testState.reset(draft);
     const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;

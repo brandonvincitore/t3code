@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ConversationOptions } from "@t3tools/client-runtime/model-option-memory";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   mergeSavedDraftAttachments,
@@ -58,6 +59,7 @@ const NewChat = Schema.Struct({
 // whose copies live in the cache directory.
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
+  conversationOptions: Schema.optionalKey(ConversationOptions),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   attachments: Schema.Array(SavedDraftAttachment),
 });

@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  ConversationOptions,
   ModelOptionMemory,
   modelSelectionForMemory,
 } from "@t3tools/client-runtime/model-option-memory";
@@ -541,6 +542,7 @@ export interface ComposerDraft {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
+  readonly conversationOptions?: ConversationOptions;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
@@ -586,6 +588,7 @@ export interface ComposerDraftWorkspaceSelection {
 export type ComposerDraftSettingsUpdate = Pick<
   ComposerDraft,
   | "modelSelection"
+  | "conversationOptions"
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
@@ -622,6 +625,7 @@ const ComposerDraftSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
+  conversationOptions: Schema.optional(ConversationOptions),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -968,7 +972,7 @@ export function decodePersistedComposerState(value: unknown): {
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
               draft.workspaceSelection === undefined
-              ? { ...draft, modelSelection: undefined }
+              ? { ...draft, modelSelection: undefined, conversationOptions: undefined }
               : draft,
             now,
           ),
@@ -1913,7 +1917,7 @@ export function releaseComposerDraftModelSelection(
     const existing = current[draftKey];
     // A newer pick, even of the same model, is still waiting for its own reply.
     if (existing?.modelSelection !== modelSelection) return current;
-    const { modelSelection: _modelSelection, ...draft } = existing;
+    const { modelSelection: _modelSelection, conversationOptions: _options, ...draft } = existing;
     return withComposerDraft(current, draftKey, draft);
   });
 }
@@ -1976,7 +1980,11 @@ export function subscribeComposerDraftModelReconciliation(input: {
         let next = current;
         for (const [key, matchedDraft] of matches) {
           if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
+          const {
+            modelSelection: _modelSelection,
+            conversationOptions: _options,
+            ...draft
+          } = matchedDraft;
           next = withComposerDraft(next, key, draft);
         }
         return next;
@@ -2041,6 +2049,7 @@ export function clearComposerDraftContentState(
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
+    conversationOptions,
     workspaceSelection,
     project: _project,
     group: _group,
@@ -2048,7 +2057,9 @@ export function clearComposerDraftContentState(
   } = existing;
   const draft = {
     ...retained,
-    ...(options?.clearModelSelection || modelSelection === undefined ? {} : { modelSelection }),
+    ...(options?.clearModelSelection || modelSelection === undefined
+      ? {}
+      : { modelSelection, conversationOptions }),
     ...(options?.clearWorkspaceSelection || workspaceSelection === undefined
       ? {}
       : { workspaceSelection }),
@@ -2206,6 +2217,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.context === b.context &&
     a.importedShareIds === b.importedShareIds &&
     a.modelSelection === b.modelSelection &&
+    a.conversationOptions === b.conversationOptions &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
@@ -2236,6 +2248,7 @@ export function undoComposerDraftMergeState(
   const undoSetting = <
     K extends
       | "modelSelection"
+      | "conversationOptions"
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
@@ -2257,6 +2270,7 @@ export function undoComposerDraftMergeState(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
     modelSelection: undoSetting("modelSelection"),
+    conversationOptions: undoSetting("conversationOptions"),
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),

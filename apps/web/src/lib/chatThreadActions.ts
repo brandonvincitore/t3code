@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { modelSelectionForMemory } from "@t3tools/client-runtime/model-option-memory";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -47,10 +48,9 @@ export function resolveNewThreadModelSelectionOverride(input: {
   readonly carrySourceDraftId: string | null;
   readonly destinationDraftId: string;
 }): ModelSelection | null {
-  return (
-    input.projectDefaultSelection ??
-    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)
-  );
+  if (input.projectDefaultSelection) return input.projectDefaultSelection;
+  if (!input.carrySelection || input.carrySourceDraftId === input.destinationDraftId) return null;
+  return modelSelectionForMemory(input.carrySelection);
 }
 
 export function hasExplicitComposerModelSelection(

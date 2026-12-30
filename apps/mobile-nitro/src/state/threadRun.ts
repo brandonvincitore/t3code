@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import type { ConversationOptions } from "@t3tools/client-runtime/model-option-memory";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -271,6 +272,7 @@ export interface QueuedRunEdit {
   readonly followsThreadSelection: boolean;
   /** Picked while editing; the thread's own model stays as it is. */
   readonly pickedModel?: ModelSelection;
+  readonly conversationOptions?: ConversationOptions;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -494,11 +496,20 @@ export function endQueuedRunEdit(ref: ThreadRef) {
 }
 
 /** Sets the model the composer's text runs with: the open queued edit's, else the thread's. */
-export function selectComposerModel(ref: ThreadRef, modelSelection: ModelSelection) {
+export function selectComposerModel(
+  ref: ThreadRef,
+  modelSelection: ModelSelection,
+  conversationOptions?: ConversationOptions,
+) {
   if (isQueuedRunEditSaving(ref)) return;
   const key = threadKey(ref);
-  if (queuedRunEdits.get(key) === null) selectThreadModel(ref, modelSelection);
-  else queuedRunEdits.update(key, (edit) => ({ ...edit, pickedModel: modelSelection }));
+  if (queuedRunEdits.get(key) === null) selectThreadModel(ref, modelSelection, conversationOptions);
+  else
+    queuedRunEdits.update(key, (edit) => ({
+      ...edit,
+      pickedModel: modelSelection,
+      ...(conversationOptions ? { conversationOptions } : {}),
+    }));
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */

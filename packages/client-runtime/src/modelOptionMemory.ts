@@ -1,6 +1,7 @@
-import { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { type ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { createModelSelection } from "@t3tools/shared/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 
 /** The options last set for each model, by provider instance and model slug. */
@@ -61,16 +62,57 @@ export function withRememberedModelOptions<T extends ModelSelection>(
     : { ...selection, options: remembered };
 }
 
-/** Returning to the thread's model keeps its reflection choice even when effort was remembered. */
+/** Mobile drafts hold a single active pick. Keep the other instances' choices on that draft. */
+export const ConversationOptions = Schema.Record(
+  ProviderInstanceId,
+  Schema.Array(ProviderOptionSelection),
+);
+export type ConversationOptions = typeof ConversationOptions.Type;
+
+export function pickDraftModel(input: {
+  readonly selection: ModelSelection;
+  readonly driver: string;
+  readonly capabilities: ModelCapabilities | null;
+  readonly draftSelection: ModelSelection | null | undefined;
+  readonly stored: ModelSelection | null;
+  readonly conversationOptions: ConversationOptions | undefined;
+}) {
+  const { selection, draftSelection, stored, conversationOptions: previous } = input;
+  const reflection = draftSelection?.options?.find(isConversationOption);
+  const conversationOptions: ConversationOptions | undefined =
+    draftSelection && reflection
+      ? { ...previous, [draftSelection.instanceId]: [reflection] }
+      : previous;
+  const pick = withStoredModelOptions(
+    selection,
+    stored,
+    conversationOptions?.[selection.instanceId],
+  );
+  return {
+    modelSelection: normalizeSelectionOptions(pick, input.driver, input.capabilities),
+    ...(conversationOptions ? { conversationOptions } : {}),
+  };
+}
+
+/** Effort belongs to a model. Reflection follows the instance, with an unsent choice first. */
 export function withStoredModelOptions(
   selection: ModelSelection,
-  stored: ModelSelection,
+  stored: ModelSelection | null,
+  draftOptions?: ModelSelection["options"],
+  sameModel = selection.model === stored?.model,
 ): ModelSelection {
-  if (selection.instanceId !== stored.instanceId || selection.model !== stored.model) {
-    return selection;
+  const storedOptions = stored?.instanceId === selection.instanceId ? stored.options : undefined;
+  const options = selection.options?.length
+    ? selection.options
+    : sameModel
+      ? storedOptions
+      : undefined;
+  const reflection =
+    draftOptions?.find(isConversationOption) ??
+    selection.options?.find(isConversationOption) ??
+    storedOptions?.find(isConversationOption);
+  if (!reflection || options?.includes(reflection)) {
+    return options === selection.options || !options ? selection : { ...selection, options };
   }
-  if (!selection.options?.length) return stored;
-  if (selection.options.some(isConversationOption)) return selection;
-  const options = restoreModelOptions(selection.options, stored.options);
-  return options && options !== selection.options ? { ...selection, options } : selection;
+  return { ...selection, options: [...(modelOptionsForMemory(options) ?? []), reflection] };
 }

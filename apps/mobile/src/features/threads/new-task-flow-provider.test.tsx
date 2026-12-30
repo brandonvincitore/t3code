@@ -497,6 +497,44 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
+it("keeps reflection off in an unsent draft across provider and model changes", async () => {
+  using screen = setup();
+  const model = { instanceId: "kiro", model: "auto" };
+  const on = { id: "memoryReflection", value: "on" };
+  const off = { id: "memoryReflection", value: "off" };
+  const effort = { id: "reasoningEffort", value: "high" };
+  mocks.serverConfig.mockReturnValue({
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { kiro: { driver: "kiro", enabled: true } },
+      defaultModelSelection: { ...model, options: [on] },
+    },
+    providers: ["kiro", "codex"].map((driver) => ({
+      instanceId: driver,
+      driver,
+      displayName: driver,
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: ["auto", "other"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+    })),
+  });
+  await screen.render(true);
+  expect(screen.current.selectedModel?.options).toEqual([on]);
+  act(() => screen.current.setSelectedModelOptions([off]));
+  act(() => screen.current.setSelectedModelKey("codex:auto"));
+  expect(screen.current.selectedModel).toEqual({ instanceId: "codex", model: "auto" });
+  act(() => screen.current.setSelectedModelKey("kiro:auto", [effort]));
+  expect(screen.current.selectedModel).toEqual({ ...model, options: [effort, off] });
+  act(() => screen.current.setSelectedModelKey("kiro:other"));
+  expect(screen.current.selectedModel?.options).toEqual([off]);
+});
+
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({

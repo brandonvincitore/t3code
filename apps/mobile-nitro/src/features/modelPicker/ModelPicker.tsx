@@ -1,7 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  type ConversationOptions,
+  pickDraftModel,
   withRememberedModelOptions,
-  withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
@@ -22,7 +23,6 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
-  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
@@ -64,6 +64,7 @@ import {
   defaultNewThreadModel,
   defaultNewThreadRuntimeMode,
   newChatDraftAtom,
+  projectSettingsOf,
   rememberModelPick,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -162,10 +163,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
+  const draftSelection = queuedEdit ? pinnedQueuedEditModel(queuedEdit) : settings.modelSelection;
   const selection: ModelSelection | null =
-    (queuedEdit
-      ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
-      : settings.modelSelection) ??
+    draftSelection ??
+    (queuedEdit ? (shell?.modelSelection ?? queuedEdit.modelSelection) : null) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),
@@ -179,8 +180,11 @@ export function useThreadPicks(ref: ThreadRef | null) {
     projectId,
     options,
     selection,
-    /** The model saved on the thread, whatever the composer has picked since. */
-    stored: shell?.modelSelection ?? null,
+    draftSelection,
+    conversationOptions: queuedEdit ? queuedEdit.conversationOptions : settings.conversationOptions,
+    storedModel: () =>
+      shell?.modelSelection ??
+      (draftProjectId ? projectSettingsOf(config, project).defaultModelSelection : null),
     current,
     runtimeMode:
       settings.runtimeMode ??
@@ -882,24 +886,15 @@ function ModelPickerContent() {
     setRuntimeMode: () => {},
   });
   useLayoutEffect(() => {
-    const applySelection = (next: ModelSelection) => {
+    const applySelection = (next: ModelSelection, conversationOptions?: ConversationOptions) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
         appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
         rememberModelPick(target.threadId, next);
-        selectComposerModel(target, next);
+        selectComposerModel(target, next, conversationOptions);
       }
-    };
-    const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
-      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
-      const { stored } = threadPicks;
-      return normalizeSelectionOptions(
-        stored ? withStoredModelOptions(remembered, stored) : remembered,
-        driver,
-        capabilities,
-      );
     };
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
@@ -908,7 +903,21 @@ function ModelPickerContent() {
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
-          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+          if (isDraftTarget(target)) applySelection(option.selection);
+          else {
+            const pick = pickDraftModel({
+              selection: withRememberedModelOptions(
+                readPreferences().modelOptionMemory,
+                option.selection,
+              ),
+              driver: option.driver,
+              capabilities: option.capabilities,
+              draftSelection: threadPicks.draftSelection,
+              stored: threadPicks.storedModel(),
+              conversationOptions: threadPicks.conversationOptions,
+            });
+            applySelection(pick.modelSelection, pick.conversationOptions);
+          }
         }
         uikit().dismissSheet();
       },

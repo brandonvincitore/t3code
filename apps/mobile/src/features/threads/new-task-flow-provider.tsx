@@ -1,9 +1,10 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { pickDraftModel } from "@t3tools/client-runtime/model-option-memory";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
+import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
@@ -532,14 +533,19 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = normalizeSelectionOptions(
-      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
-      option.providerDriver,
-      option.capabilities,
-    );
-    rememberModelOptions(selection);
-    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
-    setStickyComposerModelSelection(selection);
+    const pick = pickDraftModel({
+      selection: options
+        ? { ...option.selection, options }
+        : withRememberedModelOptions(option.selection),
+      driver: option.providerDriver,
+      capabilities: option.capabilities,
+      draftSelection: selectedProjectDraft.modelSelection,
+      stored: projectDefaultModelSelection,
+      conversationOptions: selectedProjectDraft.conversationOptions,
+    });
+    rememberModelOptions(pick.modelSelection);
+    updateComposerDraftSettings(selectedProjectDraftKey, pick);
+    setStickyComposerModelSelection(pick.modelSelection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
     if (!selectedModel || !selectedProjectDraftKey) {

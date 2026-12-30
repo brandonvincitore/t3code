@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ConversationOptions } from "@t3tools/client-runtime/model-option-memory";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createAppReturningAtom,
@@ -296,6 +297,7 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
   readonly modelSelection?: ModelSelection;
+  readonly conversationOptions?: ConversationOptions;
   readonly runtimeMode?: RuntimeMode;
 };
 
@@ -324,9 +326,17 @@ export function setComposerModelSelection(ref: ThreadRef, modelSelection: ModelS
  * provider instance is saved on the thread at once; one on another instance replaces the live
  * session, so it waits in the composer for the next message.
  */
-export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
+export function selectThreadModel(
+  ref: ThreadRef,
+  modelSelection: ModelSelection,
+  conversationOptions?: ConversationOptions,
+) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
+  updateComposerSettings(ref, (current) => ({
+    ...current,
+    modelSelection: pick,
+    ...(conversationOptions ? { conversationOptions } : {}),
+  }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
@@ -335,18 +345,26 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
     if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+    updateComposerSettings(ref, (current) =>
+      current.modelSelection === pick ? withoutModelPick(current) : current,
     );
   });
 }
 
+function withoutModelPick({
+  modelSelection: _pick,
+  conversationOptions: _options,
+  ...rest
+}: ComposerSettings) {
+  return rest;
+}
+
 /** Drops the composer's model pick once the thread saved it, so other clients' later changes show. */
 export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
-  updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-    current === undefined || modelSelectionsEqual(current, saved)
-      ? rest
-      : { ...rest, modelSelection: current },
+  updateComposerSettings(ref, (current) =>
+    current.modelSelection && modelSelectionsEqual(current.modelSelection, saved)
+      ? withoutModelPick(current)
+      : current,
   );
 }
 
@@ -491,8 +509,8 @@ export function sendMessage(
   )
     .then((result) => {
       if (result._tag === "Success" && pick !== undefined) {
-        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+        updateComposerSettings(input, (current) =>
+          current.modelSelection === pick ? withoutModelPick(current) : current,
         );
       }
       return result;

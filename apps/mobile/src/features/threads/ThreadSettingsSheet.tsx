@@ -67,8 +67,8 @@ import {
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
-  withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
+import { pickDraftModel } from "@t3tools/client-runtime/model-option-memory";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
@@ -1382,9 +1382,8 @@ export function ExistingThreadSettingsRouteScreen({
   const queuedRunEdit = useQueuedRunEdit(threadKey);
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
-  const draftSettings = useComposerDraftSettings(draftKey);
+  const draft = useComposerDraft(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
-  const prompt = useComposerDraft(draftKey).text;
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1394,7 +1393,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
-  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const modelSelection = draft.modelSelection ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,
@@ -1407,9 +1406,6 @@ export function ExistingThreadSettingsRouteScreen({
     lockedProviderInstanceId,
     selectedThread.projectId,
   );
-  const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(route.params, selection, m);
-
   return (
     <ThreadSettingsPickerScreen
       key={draftKey}
@@ -1419,19 +1415,26 @@ export function ExistingThreadSettingsRouteScreen({
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
-      prompt={prompt}
+      prompt={draft.text}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
-        rememberModelOptions(selection);
-        updateModelSelection(selection);
+        const pick = pickDraftModel({
+          selection: option.selection,
+          driver: option.providerDriver,
+          capabilities: option.capabilities,
+          draftSelection: draft.modelSelection,
+          stored: selectedThread.modelSelection,
+          conversationOptions: draft.conversationOptions,
+        });
+        rememberModelOptions(pick.modelSelection);
+        selectThreadModel(route.params, pick.modelSelection, m, pick.conversationOptions);
       }}
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={(options) => {
         const selection = { ...modelSelection, options };
         rememberModelOptions(selection);
-        updateModelSelection(selection);
+        selectThreadModel(route.params, selection, m);
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
