@@ -310,6 +310,58 @@ it("reports a first send that stopped because the user left, and keeps the draft
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 });
 
+function selectCodexAfterKiroReflection(draftId: DraftId) {
+  const composer = useComposerDraftStore.getState();
+  const kiro = ProviderInstanceId.make("kiro");
+  composer.setModelSelection(
+    draftId,
+    {
+      instanceId: kiro,
+      model: "auto",
+      options: [{ id: "memoryReflection", value: "on" }],
+    },
+    { explicit: true },
+  );
+  composer.setModelSelection(
+    draftId,
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.5",
+    },
+    { explicit: true },
+  );
+  expect(composer.getComposerDraft(draftId)?.modelSelectionByProvider[kiro]?.options).toEqual([
+    { id: "memoryReflection", value: "on" },
+  ]);
+}
+
+it("a waiting send stays cancelled after a manual round trip between machines", async () => {
+  const docs = ProjectId.make("project-docs");
+  using _environment = installFakeEnvironment([], { extraProjects: [{ id: docs, title: "docs" }] });
+  const draftId = DraftId.make("draft-workspace-move");
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(projectRef, draftId, { envMode: "local" });
+  const launch = vi.fn(() => Effect.never);
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch);
+  await using _app = await openApp(`/draft/${draftId}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  const workspace = { envMode: "local", startFromOrigin: false } as const;
+  const loaded = Promise.withResolvers<typeof workspace>();
+  trackPendingWorkspaceDefault(draftId, projectRef, workspace, loaded.promise);
+  selectCodexAfterKiroReflection(draftId);
+  await userEvent.click(editor);
+  await insertText("only in the original project");
+  await userEvent.keyboard("{Enter}");
+  store.setProjectDraftThreadId(scopeProjectRef(EnvironmentId.make("other"), docs), draftId);
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, docs), draftId);
+  await expect.element(page.getByText("docs", { exact: true }).first()).toBeVisible();
+  loaded.resolve(workspace);
+  await expect.element(page.getByText(/^Draft changed while preparing this message/)).toBeVisible();
+  expect(launch).not.toHaveBeenCalled();
+});
+
 it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
   const other = EnvironmentId.make("environment-render-other");
   using _environment = installFakeEnvironment([], {
@@ -377,32 +429,10 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
   await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
-  // Routing removes conversation options even from an inactive provider. That is not a user edit.
-  const composer = useComposerDraftStore.getState();
-  const kiro = ProviderInstanceId.make("kiro");
-  composer.setModelSelection(
-    draftId,
-    {
-      instanceId: kiro,
-      model: "auto",
-      options: [{ id: "memoryReflection", value: "on" }],
-    },
-    { explicit: true },
-  );
-  composer.setModelSelection(
-    draftId,
-    {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-5.5",
-    },
-    { explicit: true },
-  );
+  selectCodexAfterKiroReflection(draftId);
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await insertText("run where there is room");
-  expect(composer.getComposerDraft(draftId)?.modelSelectionByProvider[kiro]?.options).toEqual([
-    { id: "memoryReflection", value: "on" },
-  ]);
   busy = ENVIRONMENT_ID;
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launchedOn).toEqual([other]));

@@ -230,13 +230,24 @@ export function watchComposerSendEdits(
         typeof draftTarget === "string" ? previous.draftThreadsByThreadKey[draftTarget] : undefined;
       const to =
         typeof draftTarget === "string" ? state.draftThreadsByThreadKey[draftTarget] : undefined;
-      // Auto balance removes conversation options on a move. Compare against that exact transition.
-      const expected =
-        draft && from && to && from.environmentId !== to.environmentId
-          ? retargetComposerDraft(draft, from.environmentId, to.environmentId)
-          : draft;
+      if (
+        from &&
+        to &&
+        (from.environmentId !== to.environmentId || from.projectId !== to.projectId)
+      ) {
+        // Only Auto balance can move a waiting send. Remember manual moves even after a round trip.
+        if (
+          from.logicalProjectKey !== to.logicalProjectKey ||
+          to.environmentSelection !== "auto" ||
+          to.loadBalancedEnvironmentId !== to.environmentId
+        ) {
+          changed = true;
+        } else if (draft) {
+          draft = retargetComposerDraft(draft, from.environmentId, to.environmentId);
+        }
+      }
       changed ||=
-        composerSendSettingsChanged(expected, next) ||
+        composerSendSettingsChanged(draft, next) ||
         (draft && next
           ? composerDraftContentChanged(draft, next)
           : composerDraftHasUserContent(draft ?? next));
