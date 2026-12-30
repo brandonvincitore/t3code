@@ -682,9 +682,9 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  it.effect(
-    "moves to a fresh session when a late startup steer exhausts the handoff budget",
-    () => {
+  it.effect.each([false, true])(
+    "keeps the fresh session when a late startup steer exhausts the handoff budget (refused: %s)",
+    (refused) => {
       const thread = Thread.ref("late-startup-steer");
       const release = Deferred.makeUnsafe<void>();
       let holdNextQueueRead = false;
@@ -726,17 +726,29 @@ describe("Regressions: Provider turn startup", () => {
           Deferred.doneUnsafe(release, Exit.void);
         }),
         Story.advance(Duration.zero),
-        Story.turnStarts(
-          thread,
-          /Earlier context[\s\S]*Interrupted work[\s\S]*Continue\s+x{8000}$/,
-        ),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.runs(thread, ["completed", "interrupted", "completed", "cancelled"]),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /Earlier context[\s\S]*Interrupted work[\s\S]*Continue\s+x{8000}$/,
+        }),
+        ...(refused
+          ? [
+              Story.fail(
+                Provider.startTurn,
+                Provider.startError("cannot send", { refusedBeforePrompt: true }),
+              ),
+              Story.runs(thread, ["completed", "interrupted", "failed", "queued:held"]),
+            ]
+          : [
+              Story.succeed(Provider.startTurn),
+              Story.emit(Provider.turnRunning(thread)),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.runs(thread, ["completed", "interrupted", "completed", "cancelled"]),
+            ]),
         Story.projection(thread, ({ attempts, runs, providerThreads, contextHandoffs }) => {
           const nativeId = providerThreads[0]?.nativeThreadRef?.nativeId;
           assert.match(nativeId ?? "", /:fresh-\d+$/);
           assert.equal(attempts.find((a) => a.runId === runs[2]?.id)?.nativeThreadId, nativeId);
-          assert.equal(contextHandoffs.at(-1)?.delivery?.nativeThreadId, nativeId);
+          if (!refused) assert.equal(contextHandoffs.at(-1)?.delivery?.nativeThreadId, nativeId);
         }),
       );
     },

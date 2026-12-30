@@ -4303,6 +4303,8 @@ export const layer: Layer.Layer<
             nativeThreadId: replacement.nativeThreadRef.nativeId,
           };
           const { handoff, turnItem, events: recoveryEventList } = yield* recoveryRecords();
+          resumeFellBack = true;
+          const recoveredRetry = yield* prepareRetryHandoff(freshContext);
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
             runId: run.id,
@@ -4336,9 +4338,7 @@ export const layer: Layer.Layer<
             ],
           });
           if (!recoveryWrite.committed) return undefined;
-          resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
-          const recoveredRetry = yield* prepareRetryHandoff(freshContext);
           deliveryTarget = {
             providerThread: recoveredThread,
             handoffContext: freshContext,
