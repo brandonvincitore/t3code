@@ -1682,9 +1682,8 @@ export const layer: Layer.Layer<
           if (
             owner.revoked ||
             owner.releasing ||
-            Deferred.isDoneUnsafe(owner.nativeTerminal) ||
-            isTerminalProviderTurnStatus((owner.turn ?? turn).status) ||
-            (stored !== undefined && isTerminalProviderTurnStatus(stored.status))
+            // Codex can fail one turn while starting its retry within the same attempt.
+            Deferred.isDoneUnsafe(owner.nativeTerminal)
           )
             return;
           if (
@@ -1780,7 +1779,7 @@ export const layer: Layer.Layer<
               yield* quiescence.busy(interrupt(owner, owner.turn ?? accepted)).pipe(
                 Effect.retry({
                   ...lateInterruptRetry,
-                  while: (error) => error._tag !== "NativeStartOwnershipError",
+                  while: (error) => error._tag === "ProviderAdapterInterruptError",
                 }),
               );
               yield* Deferred.await(owner.terminal);
@@ -2025,19 +2024,56 @@ export const layer: Layer.Layer<
           attemptId: input.attempt.id,
           providerThreadId: input.providerThread.id,
         };
+        let joined: Effect.Success<NonNullable<typeof input.joinSteers>>;
+        const promptAccepted = yield* Deferred.make<boolean>();
+        const matchesRoot = (turn: OrchestrationV2ProviderTurn) =>
+          turn.providerThreadId === input.providerThread.id &&
+          turn.runAttemptId === input.attemptId &&
+          turn.nodeId === input.rootNode.id &&
+          (turn.nativeTurnRef === null || turn.nativeTurnRef.driver === input.session.driver);
+        const snapshotFilter = input.session.providerSession.capabilities.sessions
+          .supportsMultipleProviderThreadsPerSession
+          ? makeProviderSnapshotFilter(
+              routeIdentity,
+              input.relatedThreadIds,
+              input.attempt.providerTurnId,
+            )
+          : undefined;
+        // Observe the outcome at the session pump. The bounded ingestion queue can already
+        // be full behind a first snapshot waiting for this very acknowledgement.
+        let offeredTurn: OrchestrationV2ProviderTurn | undefined;
+        const observeOffer = (event: ProviderAdapter.ProviderAdapterEvent) => {
+          if (
+            !joined ||
+            Deferred.isDoneUnsafe(promptAccepted) ||
+            event.driver !== input.session.driver
+          )
+            return;
+          if (event.type === "provider_turn.updated" && matchesRoot(event.providerTurn)) {
+            offeredTurn = event.providerTurn;
+          } else if (
+            event.type === "turn.terminal" &&
+            event.providerThreadId === input.providerThread.id &&
+            event.providerTurnId === offeredTurn?.id
+          ) {
+            Deferred.doneUnsafe(
+              promptAccepted,
+              Effect.succeed(event.promptDropped !== true && offeredTurn.promptDropped !== true),
+            );
+          }
+        };
         const eventSubscription =
           input.session.subscribeEvents === undefined
-            ? { events: input.session.events, close: Effect.void }
-            : yield* input.session.subscribeEvents(
-                input.session.providerSession.capabilities.sessions
-                  .supportsMultipleProviderThreadsPerSession
-                  ? makeProviderSnapshotFilter(
-                      routeIdentity,
-                      input.relatedThreadIds,
-                      input.attempt.providerTurnId,
-                    )
-                  : undefined,
-              );
+            ? {
+                events: input.session.events.pipe(
+                  Stream.tap((event) => Effect.sync(() => observeOffer(event))),
+                ),
+                close: Effect.void,
+              }
+            : yield* input.session.subscribeEvents((event) => {
+                observeOffer(event);
+                return snapshotFilter?.(event) ?? true;
+              });
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
         ).pipe(
@@ -2085,8 +2121,6 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
-        let joined: Effect.Success<NonNullable<typeof input.joinSteers>>;
-        const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2996,7 +3030,25 @@ export const layer: Layer.Layer<
             // finds the turn by its row and waits for it to stop.
             const storeTurn = Effect.all([
               ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
+              shouldStartProviderTurn().pipe(
+                Effect.retry({ times: 2 }),
+                // A stored Stop for this exact attempt still owns interruption when the
+                // run read failed. A second cleanup interrupt would race its confirmation.
+                Effect.catch((failure) =>
+                  input.hasUnpairedRunInterruptRequest === undefined
+                    ? Effect.fail(failure)
+                    : input
+                        .hasUnpairedRunInterruptRequest()
+                        .pipe(
+                          Effect.flatMap((stopping) =>
+                            stopping && !owner.revoked
+                              ? Effect.succeed(true)
+                              : Effect.fail(failure),
+                          ),
+                        ),
+                ),
+                Effect.exit,
+              ),
             ]);
             const [stored, ownership] = yield* threadCommands.withLock(
               input.run.threadId,
@@ -3117,14 +3169,7 @@ export const layer: Layer.Layer<
           Stream.tap((event) =>
             Effect.gen(function* () {
               if (event.driver !== input.session.driver) return;
-              if (
-                event.type === "provider_turn.updated" &&
-                event.providerTurn.providerThreadId === input.providerThread.id &&
-                event.providerTurn.runAttemptId === input.attemptId &&
-                event.providerTurn.nodeId === input.rootNode.id &&
-                (event.providerTurn.nativeTurnRef === null ||
-                  event.providerTurn.nativeTurnRef.driver === input.session.driver)
-              ) {
+              if (event.type === "provider_turn.updated" && matchesRoot(event.providerTurn)) {
                 owner.turn = event.providerTurn;
                 const firstAcceptance = yield* Deferred.succeed(owner.accepted, event.providerTurn);
                 if (firstAcceptance) yield* launches.accepted(input.attemptId);
@@ -3134,13 +3179,6 @@ export const layer: Layer.Layer<
                 event.providerThreadId === input.providerThread.id &&
                 event.providerTurnId === owner.turn?.id
               ) {
-                // Stop can complete while startTurn is still waiting for the native response.
-                if (joined) {
-                  yield* Deferred.succeed(
-                    promptAccepted,
-                    event.promptDropped !== true && owner.turn.promptDropped !== true,
-                  );
-                }
                 const reused =
                   owner.cleanupState === undefined
                     ? false

@@ -37,6 +37,8 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly modelContextWindow?: number;
   readonly announceBeforePrompt?: boolean;
+  /** A runtime can stay alive after its event stream closes. */
+  readonly beforeSessionClose?: Effect.Effect<void>;
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
@@ -128,6 +130,8 @@ export const make = (input: {
         ProviderAdapter.ProviderAdapterEvent,
         ProviderAdapter.ProviderAdapterError | Cause.Done
       >();
+      const close = input.config.beforeSessionClose;
+      if (close) yield* Effect.addFinalizer(() => close);
       const threadOf = (providerThread: OrchestrationV2ProviderThread) => ({
         ...base,
         threadId: providerThread.appThreadId ?? session.threadId,

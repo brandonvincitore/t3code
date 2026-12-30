@@ -538,6 +538,9 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, text)),
       Story.call(Provider.startTurn, { threadId: thread }),
       Story.when(Thread.stop(thread)),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.turnInterrupts(thread),
     ];
     return Story.make({ name: "stopped-twice-during-start" })(
       Story.runningTurn(thread, "Baseline"),
@@ -578,6 +581,12 @@ describe("Regressions: Provider turn startup", () => {
         : []),
       Story.call(Provider.startTurn, { threadId: thread }),
       Story.when(Thread.stop(thread)),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      Story.emit(Provider.streamEnded(thread)),
       Story.when(Thread.send(thread, "Second message")),
       Story.call(Provider.resumeThread, { threadId: thread }),
       Story.fail(

@@ -553,8 +553,7 @@ describe("Spec: Steering & Completion Races", () => {
         // A pending live request expires when its session stream ends; responding afterwards is rejected.
         Story.emit(Provider.approvalRequest(t1, { id: "req-expired", supportsFeedback: true })),
         Story.emit(Provider.streamEnded(t1)),
-        Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.succeed(Provider.interruptTurn),
+        Story.runs(t1, ["failed"]),
         Story.when(
           Thread.respond(t1, "req-expired", {
             decision: "decline",
@@ -726,6 +725,9 @@ describe("Spec: Thread Stop & Held Queues", () => {
             ]),
         Story.call(Provider.startTurn, { threadId: thread }),
         Story.when(Thread.stop(thread)),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.turnInterrupts(thread),
         Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
         Story.runs(thread, start === "new turn" ? ["completed", "interrupted"] : ["interrupted"]),
         // A send can claim the thread before the interrupt finishes clearing older work.
@@ -793,8 +795,15 @@ describe("Spec: Thread Stop & Held Queues", () => {
       Story.call(Provider.startTurn, { threadId: t1, text: "work" }),
       Story.succeed(Provider.startTurn),
       Story.when(Thread.stop(t1)),
-      Story.runs(t1, ["interrupted"]),
-
+      Story.runs(t1, ["running"]),
+      Story.advance("15 seconds"),
+      Story.projection(t1, (p) => {
+        assert.isTrue(
+          p.turnItems.some(
+            (item) => item.type === "run_interrupt_request" && item.unresponsiveAt !== undefined,
+          ),
+        );
+      }),
       Story.emit(Provider.noWait(Provider.turnRunning(t1))),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       refused,
@@ -1335,9 +1344,8 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
 
         Story.emit(Provider.streamEnded(t1)),
-        Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.succeed(Provider.interruptTurn),
         Story.projection(t1, (p) => {
+          assert.equal(p.runs[0]?.status, "failed");
           const queued = p.runs
             .filter((run) => run.status === "queued")
             .toSorted(

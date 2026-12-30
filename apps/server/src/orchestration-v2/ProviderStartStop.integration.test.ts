@@ -48,6 +48,7 @@ it.effect.each([
   "succeeded",
   "pending-ingestion",
   "pending-start-with-steer",
+  "pending-retry",
   "accepted-start-error",
   "goal-activation-error",
   "identity-force-shared",
@@ -66,6 +67,7 @@ it.effect.each([
   "identity-timeout",
   "identity-timeout-ended",
   "identity-timeout-replaced",
+  "identity-timeout-unconfirmed",
   "identity-timeout-force",
   "unsupported-compact",
   "prompt-refusal",
@@ -139,6 +141,7 @@ it.effect.each([
       const lateIdentity =
         scenario === "identity-timeout" ||
         responseBeforeIdentity ||
+        scenario === "identity-timeout-unconfirmed" ||
         scenario === "identity-timeout-replaced";
       const milestones: string[] = [];
       let active: OrchestrationV2ProviderTurn | undefined;
@@ -318,6 +321,16 @@ it.effect.each([
                   driver,
                   providerTurn: active,
                 });
+                if (scenario === "pending-start-with-steer" && starts === 1) {
+                  // Exceed the ingestion queue before the terminal that must unblock startup.
+                  for (let i = 0; i < 128; i++) {
+                    yield* Queue.offer(events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      providerTurn: active,
+                    });
+                  }
+                }
                 if (scenario === "goal-activation-error" && starts === 1) {
                   yield* Deferred.await(ingestionHeld);
                   return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -409,6 +422,13 @@ it.effect.each([
                   if (ingestionFailure || lateIdentity) {
                     if (interrupts.length === 1) {
                       yield* Deferred.succeed(firstInterruptFailure, undefined);
+                      if (scenario === "identity-timeout-unconfirmed")
+                        return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                          driver,
+                          providerThreadId: target.providerThread.id,
+                          providerTurnId: target.providerTurnId,
+                          timeoutMs: 10_000,
+                        });
                       if (ingestionFailure) yield* Deferred.await(releaseFirstInterrupt);
                       return yield* new ProviderAdapter.ProviderAdapterInterruptError({
                         driver,
@@ -1523,6 +1543,24 @@ it.effect.each([
           yield* Fiber.join(startup);
           assert.isTrue(yield* Deferred.isDone(callerCancelled));
         }
+        if (scenario === "pending-retry") {
+          const retrying = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "failed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          // An overloaded Codex turn ends before the adapter starts its replacement.
+          yield* Queue.offer(events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...active!, status: "failed", completedAt: yield* DateTime.now },
+          });
+          yield* Fiber.join(retrying);
+        }
         const stopping = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(
           stopping.runs.find((candidate) => candidate.id === run.id)?.status,
@@ -1609,6 +1647,10 @@ it.effect.each([
           yield* Fiber.join(accepted);
           yield* Deferred.await(firstInterruptFailure);
           assert.deepEqual(interrupts, [stoppedNativeTurn.id]);
+          if (scenario === "identity-timeout-unconfirmed") {
+            yield* TestClock.adjust("30 seconds");
+            assert.deepEqual(interrupts, [stoppedNativeTurn.id], "delivery is still in flight");
+          }
           if (scenario === "identity-timeout-replaced") {
             yield* replaceNativeBinding;
             yield* TestClock.adjust("30 seconds");

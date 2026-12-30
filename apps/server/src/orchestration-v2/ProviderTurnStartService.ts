@@ -2199,7 +2199,9 @@ export const layer: Layer.Layer<
         if (loaded._tag === "Success") return loaded.success;
         if (
           input.willRetry === true &&
-          !isProviderSessionAccessRefusal(loaded.failure) &&
+          (!isProviderSessionAccessRefusal(loaded.failure) ||
+            (loaded.failure._tag === "ProviderAdapterThreadInUseError" &&
+              session.driver === "codex")) &&
           !outcomeUnknown(loaded.failure)
         ) {
           return yield* loaded.failure;
@@ -4226,7 +4228,6 @@ export const layer: Layer.Layer<
           error: ProviderAdapter.ProviderAdapterError,
         ) {
           if (
-            bufferedWake ||
             resumeFellBack ||
             isProviderSessionAccessRefusal(error) ||
             requireExistingSession ||

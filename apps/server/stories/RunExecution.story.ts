@@ -2,11 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
@@ -592,6 +593,10 @@ describe("Regressions: Run Execution", () => {
 
       // Stop commits while the provider is still accepting the prompt.
       Story.when(Thread.stop(t1)),
+      Story.runs(t1, ["running"]),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.turnInterrupts(t1),
       Story.runs(t1, ["interrupted"]),
     );
   });
@@ -637,8 +642,6 @@ describe("Regressions: Run Execution", () => {
     () => {
       const t1 = Thread.ref("ownership-read-down");
       const runs = unreadableRuns("ownership-read-down", t1);
-      const ingestion = Story.tag("ingestion", Provider.interruptTurn);
-      const followUp = Story.tag("follow-up", Provider.interruptTurn);
       return runs.story(
         Story.when(Thread.create(t1)),
         Story.when(Thread.send(t1, "first")),
@@ -647,14 +650,14 @@ describe("Regressions: Run Execution", () => {
         Story.when(Thread.stop(t1)),
         runs.failNext(Infinity),
         Story.emit(Provider.noWait(Provider.turnRunning(t1))),
-        Story.call(ingestion, { threadId: t1, requestRuntimeRestart: true }),
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
         runs.recover,
         // Sent while the provider is still stopping the first turn, so it must not start yet.
         Story.when(Thread.send(t1, "follow-up")),
-        Story.call(followUp, { threadId: t1, requestRuntimeRestart: true }),
-        Story.succeed(ingestion),
-        Story.runs(t1, ["interrupted", "starting"]),
-        Story.succeed(followUp),
+        Story.runs(t1, ["running", "queued"]),
+        Story.succeed(Provider.interruptTurn),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnInterrupted(t1)),
         Story.turnStarts(t1, /follow-up$/),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["interrupted", "completed"]),
@@ -691,10 +694,13 @@ describe("Regressions: Run Execution", () => {
         Story.fail(
           Provider.startTurn,
           Provider.startError(
-            new CodexAppServerRequestError({
-              code: -32600,
-              errorMessage: rejection,
-              method: "thread/goal/set",
+            new ProviderAdapter.ProviderAdapterTurnPreparationError({
+              driver: ProviderDriverKind.make("codex"),
+              cause: new CodexAppServerRequestError({
+                code: -32600,
+                errorMessage: rejection,
+                method: "thread/goal/set",
+              }),
             }),
           ),
         ),
@@ -747,7 +753,11 @@ describe("Regressions: Run Execution", () => {
     "[#37290] fails the run and ends its running command when the provider process exits",
     () => {
       const t1 = Thread.ref("process-exit");
-      return story(
+      const close = Deferred.makeUnsafe<void>();
+      return Story.make({
+        name: "process-exit",
+        providers: { codex: { beforeSessionClose: Deferred.await(close) } },
+      })(
         Story.runningTurn(t1, "run the tests"),
         Story.emit(Provider.turnRunning(t1, 100)),
         Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
@@ -766,8 +776,9 @@ describe("Regressions: Run Execution", () => {
           assert.notEqual(p.turnItems.find((item) => item.id === "cmd:tests")?.status, "running");
           assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
           assert.equal(p.providerTurns[0]?.status, "running");
+          Deferred.doneUnsafe(close, Effect.void);
         }),
-      );
+      ).pipe(Effect.ensuring(Deferred.succeed(close, undefined)));
     },
   );
 
@@ -801,8 +812,6 @@ describe("Regressions: Run Execution", () => {
         );
       }),
       Story.emit(Provider.streamEnded(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
         assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
