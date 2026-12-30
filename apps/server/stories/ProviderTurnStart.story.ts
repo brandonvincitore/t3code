@@ -6,8 +6,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -678,6 +681,66 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect(
+    "moves to a fresh session when a late startup steer exhausts the handoff budget",
+    () => {
+      const thread = Thread.ref("late-startup-steer");
+      const release = Deferred.makeUnsafe<void>();
+      let holdNextQueueRead = false;
+      return Story.make({
+        name: "late-startup-steer",
+        providers: { codex: { modelContextWindow: 200_000, scriptResumeThread: true } },
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            store.getThreadRecords(threadId, fields, filter).pipe(
+              Effect.tap(() => {
+                if (!holdNextQueueRead || filter?.runStatuses?.join() !== "queued")
+                  return Effect.void;
+                holdNextQueueRead = false;
+                return Effect.flatMap(Quiescence.Quiescence, (tracker) =>
+                  tracker.waiting(Deferred.await(release)),
+                );
+              }),
+            ),
+        }),
+      })(
+        Story.runningTurn(thread, "Earlier context"),
+        Story.emit(Provider.turnRunning(thread, 176_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Interrupted work")),
+        Story.turnStarts(thread, "Interrupted work"),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "Continue")),
+        Story.call(Provider.resumeThread, { threadId: thread }),
+        Story.projection(thread, () => {
+          holdNextQueueRead = true;
+        }),
+        Story.succeed(Provider.resumeThread),
+        // The resume check has read an empty queue, but the run is still starting.
+        Story.runs(thread, ["completed", "interrupted", "starting"]),
+        Story.when(Thread.steer(thread, "x".repeat(8_000))),
+        Story.projection(thread, () => {
+          Deferred.doneUnsafe(release, Exit.void);
+        }),
+        Story.advance(Duration.zero),
+        Story.turnStarts(
+          thread,
+          /Earlier context[\s\S]*Interrupted work[\s\S]*Continue\s+x{8000}$/,
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed", "interrupted", "completed", "cancelled"]),
+        Story.projection(thread, ({ attempts, runs, providerThreads, contextHandoffs }) => {
+          const nativeId = providerThreads[0]?.nativeThreadRef?.nativeId;
+          assert.match(nativeId ?? "", /:fresh-\d+$/);
+          assert.equal(attempts.find((a) => a.runId === runs[2]?.id)?.nativeThreadId, nativeId);
+          assert.equal(contextHandoffs.at(-1)?.delivery?.nativeThreadId, nativeId);
+        }),
+      );
+    },
+  );
 
   it.effect(
     "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
