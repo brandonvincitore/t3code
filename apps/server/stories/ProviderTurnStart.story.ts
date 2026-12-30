@@ -682,15 +682,23 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  it.effect.each([false, true])(
-    "keeps the fresh session when a late startup steer exhausts the handoff budget (refused: %s)",
-    (refused) => {
+  it.effect.each(["accepted", "refused", "unavailable"] as const)(
+    "recovers when a late startup steer exhausts the handoff budget (replacement: %s)",
+    (replacement) => {
+      const refused = replacement === "refused";
+      const unavailable = replacement === "unavailable";
       const thread = Thread.ref("late-startup-steer");
       const release = Deferred.makeUnsafe<void>();
       let holdNextQueueRead = false;
       return Story.make({
         name: "late-startup-steer",
-        providers: { codex: { modelContextWindow: 200_000, scriptResumeThread: true } },
+        providers: {
+          codex: {
+            modelContextWindow: 200_000,
+            scriptResumeThread: true,
+            scriptEnsureThread: unavailable,
+          },
+        },
         wrapProjectionStore: (store) => ({
           ...store,
           getThreadRecords: (threadId, fields, filter) =>
@@ -706,7 +714,15 @@ describe("Regressions: Provider turn startup", () => {
             ),
         }),
       })(
-        Story.runningTurn(thread, "Earlier context"),
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Earlier context")),
+        ...(unavailable
+          ? [
+              Story.call(Provider.ensureThread, { threadId: thread }),
+              Story.succeed(Provider.ensureThread),
+            ]
+          : []),
+        Story.turnStarts(thread, "Earlier context"),
         Story.emit(Provider.turnRunning(thread, 176_000)),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "Interrupted work")),
@@ -726,30 +742,51 @@ describe("Regressions: Provider turn startup", () => {
           Deferred.doneUnsafe(release, Exit.void);
         }),
         Story.advance(Duration.zero),
-        Story.call(Provider.startTurn, {
-          threadId: thread,
-          text: /Earlier context[\s\S]*Interrupted work[\s\S]*Continue\s+x{8000}$/,
-        }),
-        ...(refused
+        ...(unavailable
           ? [
+              Story.call(Provider.ensureThread, { threadId: thread }),
               Story.fail(
-                Provider.startTurn,
-                Provider.startError("cannot send", { refusedBeforePrompt: true }),
+                Provider.ensureThread,
+                Provider.ensureThreadError(new Error("unavailable")),
               ),
               Story.runs(thread, ["completed", "interrupted", "failed", "queued:held"]),
+              Story.projection(thread, ({ providerThreads }) => {
+                assert.equal(
+                  providerThreads[0]?.nativeThreadRef?.nativeId,
+                  `native:codex:${thread}`,
+                );
+              }),
             ]
           : [
-              Story.succeed(Provider.startTurn),
-              Story.emit(Provider.turnRunning(thread)),
-              Story.emit(Provider.turnCompleted(thread)),
-              Story.runs(thread, ["completed", "interrupted", "completed", "cancelled"]),
+              Story.call(Provider.startTurn, {
+                threadId: thread,
+                text: /Earlier context[\s\S]*Interrupted work[\s\S]*Continue\s+x{8000}$/,
+              }),
+              ...(refused
+                ? [
+                    Story.fail(
+                      Provider.startTurn,
+                      Provider.startError("cannot send", { refusedBeforePrompt: true }),
+                    ),
+                    Story.runs(thread, ["completed", "interrupted", "failed", "queued:held"]),
+                  ]
+                : [
+                    Story.succeed(Provider.startTurn),
+                    Story.emit(Provider.turnRunning(thread)),
+                    Story.emit(Provider.turnCompleted(thread)),
+                    Story.runs(thread, ["completed", "interrupted", "completed", "cancelled"]),
+                  ]),
+              Story.projection(thread, ({ attempts, runs, providerThreads, contextHandoffs }) => {
+                const nativeId = providerThreads[0]?.nativeThreadRef?.nativeId;
+                assert.match(nativeId ?? "", /:fresh-\d+$/);
+                assert.equal(
+                  attempts.find((a) => a.runId === runs[2]?.id)?.nativeThreadId,
+                  nativeId,
+                );
+                if (!refused)
+                  assert.equal(contextHandoffs.at(-1)?.delivery?.nativeThreadId, nativeId);
+              }),
             ]),
-        Story.projection(thread, ({ attempts, runs, providerThreads, contextHandoffs }) => {
-          const nativeId = providerThreads[0]?.nativeThreadRef?.nativeId;
-          assert.match(nativeId ?? "", /:fresh-\d+$/);
-          assert.equal(attempts.find((a) => a.runId === runs[2]?.id)?.nativeThreadId, nativeId);
-          if (!refused) assert.equal(contextHandoffs.at(-1)?.delivery?.nativeThreadId, nativeId);
-        }),
       );
     },
   );

@@ -1474,9 +1474,20 @@ it.effect.each([
         }
         const original = store.getThreadRecords;
         let armed = true;
+        let rejectBindingRead = scenario === "identity-timeout";
         using _snapshot = vi.spyOn(store, "getThreadRecords").mockImplementation((...args) =>
           original(...args).pipe(
             Effect.tap((snapshot) => {
+              if (
+                rejectBindingRead &&
+                args[0] === threadId &&
+                active !== undefined &&
+                args[2]?.providerTurnIds?.includes(active.id) &&
+                args[2]?.runIds?.includes(run.id)
+              ) {
+                rejectBindingRead = false;
+                return Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
+              }
               if (
                 !armed ||
                 args[0] !== threadId ||
@@ -1658,6 +1669,7 @@ it.effect.each([
             return;
           }
           if (scenario === "identity-timeout") {
+            assert.isFalse(rejectBindingRead);
             yield* TestClock.adjust("15 seconds");
             yield* Deferred.await(secondInterruptAck);
           }

@@ -1666,15 +1666,18 @@ export const layer: Layer.Layer<
           owner: StartOwner,
           turn: OrchestrationV2ProviderTurn,
         ) {
-          const current = yield* projectionStore.getThreadRecords(
-            key.threadId,
-            ["runs", "providerThreads", "providerTurns"],
-            {
+          const current = yield* projectionStore
+            .getThreadRecords(key.threadId, ["runs", "providerThreads", "providerTurns"], {
               runIds: [key.runId],
               providerThreadIds: [owner.input.providerThread.id],
               providerTurnIds: [turn.id],
-            },
-          );
+            })
+            .pipe(
+              Effect.retry({
+                times: 2,
+                while: (error) => error._tag === "ProjectionStoreReadError",
+              }),
+            );
           const [run] = current.runs;
           const [binding] = current.providerThreads;
           const [stored] = current.providerTurns;

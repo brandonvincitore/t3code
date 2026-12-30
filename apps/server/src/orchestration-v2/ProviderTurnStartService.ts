@@ -4355,16 +4355,17 @@ export const layer: Layer.Layer<
             start: startWithHandoffs(recoveredInput),
           };
         },
-        Effect.mapError((cause) =>
-          cause._tag === "ProviderAdapterTurnStartError"
-            ? cause
-            : new ProviderAdapter.ProviderAdapterTurnStartError({
-                driver: session.driver,
-                threadId: projection.thread.id,
-                providerThreadId: providerThread.id,
-                runId: run.id,
-                cause,
-              }),
+        // Only preparation runs here. The caller starts the replacement after adopting its binding.
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: session.driver,
+              threadId: projection.thread.id,
+              providerThreadId: providerThread.id,
+              runId: run.id,
+              refusedBeforePrompt: true,
+              cause,
+            }),
         ),
       );
       const deliverySession =
