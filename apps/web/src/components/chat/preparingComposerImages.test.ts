@@ -113,9 +113,12 @@ it("distinguishes draft edits from attachment progress while routing a send", ()
   removePreparingComposerImages(target, new Set([image.id]));
   expect(finishUnchangedSend()).toBe("ready");
 
+  const kiro = ProviderDriverKind.make("kiro");
+  drafts.setProviderModelOptions(draftTarget, kiro, [{ id: "memoryReflection", value: "on" }]);
   for (const edit of [
     () => drafts.setPrompt(draftTarget, "replacement"),
     () => setEffort("high"),
+    () => drafts.setProviderModelOptions(draftTarget, kiro, []),
     () => addPreparingComposerImages(target, [preparingImage("unsubmitted")]),
   ]) {
     const finishEditedSend = watchComposerSendEdits(draftTarget);

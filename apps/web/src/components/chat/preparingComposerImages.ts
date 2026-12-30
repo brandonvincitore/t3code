@@ -10,6 +10,7 @@ import {
   composerTargetKey,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
+  retargetComposerDraft,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -222,11 +223,20 @@ export function watchComposerSendEdits(
   const cancelGeneration = cancelGenerations.get(targetKey);
   let draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   let changed = false;
-  const stopWatchingDraft = useComposerDraftStore.subscribe((state) => {
+  const stopWatchingDraft = useComposerDraftStore.subscribe((state, previous) => {
     const next = state.getComposerDraft(draftTarget);
     if (!preparedImagesJoiningDraft) {
+      const from =
+        typeof draftTarget === "string" ? previous.draftThreadsByThreadKey[draftTarget] : undefined;
+      const to =
+        typeof draftTarget === "string" ? state.draftThreadsByThreadKey[draftTarget] : undefined;
+      // Auto balance removes conversation options on a move. Compare against that exact transition.
+      const expected =
+        draft && from && to && from.environmentId !== to.environmentId
+          ? retargetComposerDraft(draft, from.environmentId, to.environmentId)
+          : draft;
       changed ||=
-        composerSendSettingsChanged(draft, next) ||
+        composerSendSettingsChanged(expected, next) ||
         (draft && next
           ? composerDraftContentChanged(draft, next)
           : composerDraftHasUserContent(draft ?? next));

@@ -373,7 +373,7 @@ function selectionsForMemory(selections: ComposerThreadDraftState["modelSelectio
   );
 }
 
-function retargetComposerDraft(
+export function retargetComposerDraft(
   draft: ComposerThreadDraftState,
   from: EnvironmentId | undefined,
   to: EnvironmentId,

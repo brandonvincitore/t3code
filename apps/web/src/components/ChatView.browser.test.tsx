@@ -377,9 +377,32 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
   await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  // Routing removes conversation options even from an inactive provider. That is not a user edit.
+  const composer = useComposerDraftStore.getState();
+  const kiro = ProviderInstanceId.make("kiro");
+  composer.setModelSelection(
+    draftId,
+    {
+      instanceId: kiro,
+      model: "auto",
+      options: [{ id: "memoryReflection", value: "on" }],
+    },
+    { explicit: true },
+  );
+  composer.setModelSelection(
+    draftId,
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.5",
+    },
+    { explicit: true },
+  );
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await insertText("run where there is room");
+  expect(composer.getComposerDraft(draftId)?.modelSelectionByProvider[kiro]?.options).toEqual([
+    { id: "memoryReflection", value: "on" },
+  ]);
   busy = ENVIRONMENT_ID;
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launchedOn).toEqual([other]));
