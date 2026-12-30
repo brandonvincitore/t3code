@@ -36,6 +36,7 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly modelContextWindow?: number;
+  readonly announceBeforePrompt?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
@@ -266,6 +267,8 @@ export const make = (input: {
             name !== undefined && input.config.commands?.includes(name)
               ? turn.bareCommand
               : undefined;
+          if (input.config.announceBeforePrompt)
+            rememberTurn(turn, startedAt, command !== undefined);
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -285,7 +288,8 @@ export const make = (input: {
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
-          rememberTurn(turn, startedAt, command !== undefined);
+          if (!input.config.announceBeforePrompt)
+            rememberTurn(turn, startedAt, command !== undefined);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;

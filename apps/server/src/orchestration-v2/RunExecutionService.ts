@@ -777,6 +777,8 @@ function isStorageUnavailable(cause: Cause.Cause<unknown>): boolean {
   return false;
 }
 
+const isProviderTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
   RunExecutionIngestError,
@@ -3088,37 +3090,50 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
+              Effect.andThen(
+                Effect.gen(function* () {
+                  const error = Cause.squash(cause);
+                  const dropped =
+                    isProviderTurnStartError(error) && error.refusedBeforePrompt === true;
+                  // A running snapshot may already be durable when a command falls back to a refused prompt.
+                  const turn = yield* Ref.get(latestRootProviderTurn);
+                  const completedAt = yield* DateTime.now;
+                  yield* writeFinalRunEvents({
+                    run: input.run,
+                    rootNode: input.rootNode,
+                    checkpointScope: input.checkpointScope,
+                    providerThread: yield* Ref.get(latestProviderThread),
+                    attempt: input.attempt,
+                    writeIfRunCurrent: {
+                      activeAttemptId: input.attempt.id,
+                      expectedStatus: "running",
+                    },
+                    openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
+                    ...(dropped && turn !== null
+                      ? {
+                          abandonedProviderTurn: {
+                            ...turn,
+                            status: "failed" as const,
+                            completedAt,
+                            promptDropped: true as const,
                           },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
+                        }
+                      : {}),
+                    terminal: {
+                      ...makeFailedTerminalEvent(
+                        makeProviderFailure({
+                          cause: error,
+                          class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                         }),
+                        (yield* Ref.get(latestTurnItemOrdinal)) + 1,
                       ),
-                    ),
-                  ),
-                ),
+                      ...(dropped ? { promptDropped: true as const } : {}),
+                    },
+                    completedAt,
+                    failureItemPersisted: false,
+                    refreshAfterTurn,
+                  });
+                }),
               ),
               Effect.mapError(
                 (writeCause) =>

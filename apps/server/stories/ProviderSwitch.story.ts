@@ -1264,6 +1264,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
             commands: ["git/hello"],
             scriptEnsureThread: true,
             modelContextWindow: 16_000,
+            announceBeforePrompt: true,
           },
         },
       });
@@ -1375,8 +1376,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         ),
         ...switchToClaude(tight, "/git/removed WORLD"),
         Story.call(claude.startTurn, { threadId: tight }),
+        // Some providers announce the turn before checking their live command list.
+        Story.emit(Provider.turnRunning(tight)),
         Story.succeed(claude.startTurn),
         Story.runs(tight, ["failed", "failed"]),
+        Story.projection(tight, ({ providerTurns }) => {
+          assert.isTrue(providerTurns.at(-1)?.promptDropped);
+        }),
         Story.when(Thread.send(tight, "/git/hello WORLD")),
         ...turn(tight, claude, { text: "/git/hello WORLD", attachments: [] }),
 
