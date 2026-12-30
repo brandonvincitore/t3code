@@ -59,6 +59,7 @@ vi.mock("../../components/ui/ListRowLayout", () => ({
     <span>{`${props.label} ${props.description}`}</span>
   ),
 }));
+vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { readonly children?: React.ReactNode }) => <div>{props.children}</div>,
 }));
@@ -82,7 +83,7 @@ vi.mock("../../components/ui/RowPressable", () => ({
 vi.mock("../../state/entities", () => ({
   useProject: () => null,
   useEnvironmentServerConfig: () => null,
-  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
 }));
 vi.mock("./SubagentStatusDot", () => ({
   SUBAGENT_TONE_TEXT_CLASS: { working: "", completed: "", failed: "", stopped: "" },
