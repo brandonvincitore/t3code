@@ -35,6 +35,7 @@ export interface StoryProviderConfig {
   };
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
+  readonly modelContextWindow?: number;
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
@@ -191,6 +192,7 @@ export const make = (input: {
           model: session.modelSelection.model,
           capabilities,
         }),
+        getModelContextWindow: () => input.config.modelContextWindow,
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
